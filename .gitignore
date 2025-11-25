@@ -1,0 +1,37 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# Self-docs folder
+self-docs/
+
+# Large model files
+*.tflite
+*.onnx
+*.ggml
+*.bin
+app/src/main/assets/models/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# APK/AAB files
+*.apk
+*.aab
+*.ap_
+
+# Proguard
+proguard/
