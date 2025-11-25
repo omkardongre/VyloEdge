@@ -35,3 +35,26 @@ Thumbs.db
 
 # Proguard
 proguard/
+
+# Edge Impulse C++ SDK (large, can regenerate)
+app/src/main/cpp/edge-impulse-sdk/
+app/src/main/cpp/model-parameters/
+app/src/main/cpp/tflite-model/
+
+# TensorFlow Lite libraries (31MB, downloaded via script)
+app/src/main/cpp/tflite/android64/
+
+# TensorFlow Lite C++ headers (12MB, copied from reference)
+app/src/main/cpp/tensorflow-lite/
+
+# Keep only our custom code
+!app/src/main/cpp/CMakeLists.txt
+!app/src/main/cpp/audio-classifier.cpp
+!app/src/main/cpp/tflite/download_tflite_libs.sh
+
+# IDE files (Android Studio)
+.idea/
+.kotlin/
+
+# README (user will create final version later)
+README.md
