@@ -1,7 +1,7 @@
 # Edge Impulse C++ Library for VyloEdge Audio Classification
 cmake_minimum_required(VERSION 3.22.1)
 
-project("vyloedge_audio_classifier")
+project("vyloedge_audio_v2")
 
 set(CMAKE_VERBOSE_MAKEFILE TRUE)
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -v -stdlib=libc++")

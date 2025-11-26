@@ -78,6 +78,9 @@ dependencies {
     // ViewModel Compose support
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
     
+    // Material Icons Extended (for Mic, Stop icons)
+    implementation("androidx.compose.material:material-icons-extended:1.6.0")
+    
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

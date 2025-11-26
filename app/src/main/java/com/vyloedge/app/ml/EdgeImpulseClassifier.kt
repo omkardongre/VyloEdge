@@ -13,7 +13,7 @@ class EdgeImpulseClassifier {
         
         init {
             try {
-                System.loadLibrary("vyloedge_audio_classifier")
+                System.loadLibrary("vyloedge_audio_v2")
                 Log.i(TAG, "Native library loaded successfully")
             } catch (e: UnsatisfiedLinkError) {
                 Log.e(TAG, "Failed to load native library", e)
@@ -61,34 +61,45 @@ class EdgeImpulseClassifier {
     fun getSampleCount(): Int = nativeGetSampleCount()
     
     /**
-     * Classify audio data
+     * Run classification on audio data
      * 
      * @param audioData Float array of audio samples
-     * @return List of classification results sorted by score (highest first)
+     * @return List of classification results sorted by confidence (highest first)
      */
     fun classify(audioData: FloatArray): List<ClassificationResult> {
+        Log.d(TAG, "📊 classify() START - received ${audioData.size} samples")
+        Log.d(TAG, "📊 First 5 samples: [${audioData.take(5).joinToString(", ") { "%.4f".format(it) }}]")
+        Log.d(TAG, "📊 Min: %.4f, Max: %.4f, Avg: %.4f".format(
+            audioData.minOrNull() ?: 0f,
+            audioData.maxOrNull() ?: 0f,
+            audioData.average().toFloat()
+        ))
+        
         try {
+            Log.d(TAG, "📊 Calling nativeClassify()...")
             val scores = nativeClassify(audioData)
             
             if (scores == null) {
-                Log.e(TAG, "Classification failed - native method returned null")
+                Log.e(TAG, "❌ nativeClassify() returned NULL!")
                 return emptyList()
             }
             
+            Log.d(TAG, "✅ nativeClassify() returned ${scores.size} scores")
+            
             val labels = getLabels()
-            val results = scores.mapIndexed { index, score ->
-                ClassificationResult(
-                    label = labels.getOrElse(index) { "unknown_$index" },
-                    score = score,
-                    index = index
-                )
+            val results = labels.mapIndexed { index, label ->
+                ClassificationResult(label, scores[index], index)
+            }.sortedByDescending { it.score }
+            
+            Log.d(TAG, "📊 Top 3 results:")
+            results.take(3).forEach { result ->
+                Log.d(TAG, "   ${result.label}: ${(result.score * 100).toInt()}%")
             }
             
-            // Sort by score descending
-            return results.sortedByDescending { it.score }
+            return results
             
         } catch (e: Exception) {
-            Log.e(TAG, "Error during classification", e)
+            Log.e(TAG, "❌ Exception in classify(): ${e.message}", e)
             return emptyList()
         }
     }

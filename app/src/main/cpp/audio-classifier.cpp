@@ -1,9 +1,10 @@
 #include <jni.h>
 #include <string>
 #include <android/log.h>
+#include <numeric>
 #include "edge-impulse-sdk/classifier/ei_run_classifier.h"
 
-#define LOG_TAG "VyloEdge-Audio"
+#define LOG_TAG "EdgeImpulseClassifier" // MATCH KOTLIN TAG!
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
@@ -34,12 +35,35 @@ Java_com_vyloedge_app_ml_EdgeImpulseClassifier_nativeGetLabelCount(
     return EI_CLASSIFIER_LABEL_COUNT;
 }
 
-/**
- * Run classifier on audio data
- * 
- * @param audioData float array of audio samples (expected size: EI_CLASSIFIER_RAW_SAMPLE_COUNT)
- * @return float array of prediction scores for each class
- */
+// Helper context for copying floats to EI's signal callback
+struct SliceCtx {
+    float* p; size_t len;
+};
+
+// Global context (simplest approach for debugging/single-threaded service)
+static SliceCtx* g_ctx = nullptr;
+
+static int get_signal_data(size_t offset, size_t length, float *out_ptr) {
+    // Log ALL calls to see if we are reading the full buffer
+    LOGI("🔄 signal_get_data called: offset=%zu, length=%zu", offset, length);
+    
+    if (!g_ctx || !g_ctx->p) {
+        LOGE("❌ Error: g_ctx is null in callback!");
+        return -1;
+    }
+    
+    if (offset + length > g_ctx->len) {
+        LOGE("❌ Error: Request out of bounds! off=%zu, len=%zu, total=%zu", offset, length, g_ctx->len);
+        return -1;
+    }
+    
+    for (size_t i = 0; i < length; ++i) {
+        out_ptr[i] = g_ctx->p[offset + i];
+    }
+    
+    return 0; // EIDSP_OK
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_vyloedge_app_ml_EdgeImpulseClassifier_nativeClassify(
         JNIEnv* env,
@@ -50,41 +74,53 @@ Java_com_vyloedge_app_ml_EdgeImpulseClassifier_nativeClassify(
     jsize audioLength = env->GetArrayLength(audioData);
     jfloat* audioSamples = env->GetFloatArrayElements(audioData, nullptr);
     
-    LOGI("Received %d audio samples for classification", audioLength);
+    LOGI("🚀 nativeClassify START [v4-SCALE-FIX] - Input samples: %d", audioLength);
     
     // Check if we have enough data
     if (audioLength < EI_CLASSIFIER_RAW_SAMPLE_COUNT) {
-        LOGE("Not enough audio data. Need %d samples, got %d", 
+        LOGE("❌ Not enough audio data. Need %d samples, got %d", 
              EI_CLASSIFIER_RAW_SAMPLE_COUNT, audioLength);
         env->ReleaseFloatArrayElements(audioData, audioSamples, 0);
         return nullptr;
     }
     
+    // Log first few samples to confirm data integrity
+    LOGI("📊 Input Data Preview (Normalized): [%.4f, %.4f, %.4f, %.4f, %.4f]", 
+         audioSamples[0], audioSamples[1], audioSamples[2], audioSamples[3], audioSamples[4]);
+
+    // CRITICAL FIX: Scale normalized floats [-1.0, 1.0] back to PCM16 range [-32768, 32767]
+    // The Edge Impulse SDK expects raw PCM values cast to float for quantized models
+    for (size_t i = 0; i < audioLength; i++) {
+        audioSamples[i] *= 32768.0f;
+    }
+
+    LOGI("📊 Input Data Preview (Scaled): [%.4f, %.4f, %.4f, %.4f, %.4f]", 
+         audioSamples[0], audioSamples[1], audioSamples[2], audioSamples[3], audioSamples[4]);
+    
+    // Setup global context for callback
+    SliceCtx ctx{ audioSamples, static_cast<size_t>(audioLength) };
+    g_ctx = &ctx;
+    
     // Prepare signal structure
     signal_t signal;
     signal.total_length = EI_CLASSIFIER_RAW_SAMPLE_COUNT;
-    signal.get_data = [](size_t offset, size_t length, float *out_ptr) -> int {
-        return EIDSP_OK;
-    };
+    signal.get_data = &get_signal_data;
     
-    // Create features from audio
+    // Run classifier (single-shot)
     ei_impulse_result_t result = { 0 };
+    LOGI("🧠 Calling run_classifier()...");
+    EI_IMPULSE_ERROR res = run_classifier(&signal, &result, false);
     
-    // Copy audio data to features buffer
-    for (size_t i = 0; i < EI_CLASSIFIER_RAW_SAMPLE_COUNT && i < audioLength; i++) {
-        // Audio samples are already in float format
-    }
-    
-    // Run classifier
-    EI_IMPULSE_ERROR res = run_classifier_continuous(&signal, &result, false);
+    // Cleanup global context immediately
+    g_ctx = nullptr;
     
     if (res != EI_IMPULSE_OK) {
-        LOGE("Failed to run classifier: %d", res);
+        LOGE("❌ Failed to run classifier: error %d", res);
         env->ReleaseFloatArrayElements(audioData, audioSamples, 0);
         return nullptr;
     }
     
-    LOGI("Classification successful. Got %d predictions", EI_CLASSIFIER_LABEL_COUNT);
+    LOGI("✅ Classification successful. Predictions:");
     
     // Create output array
     jfloatArray predictions = env->NewFloatArray(EI_CLASSIFIER_LABEL_COUNT);
@@ -97,7 +133,7 @@ Java_com_vyloedge_app_ml_EdgeImpulseClassifier_nativeClassify(
     jfloat scores[EI_CLASSIFIER_LABEL_COUNT];
     for (size_t i = 0; i < EI_CLASSIFIER_LABEL_COUNT; i++) {
         scores[i] = result.classification[i].value;
-        LOGI("  %s: %.2f", result.classification[i].label, scores[i]);
+        LOGI("   👉 %s: %.2f%%", result.classification[i].label, scores[i] * 100.0f);
     }
     
     env->SetFloatArrayRegion(predictions, 0, EI_CLASSIFIER_LABEL_COUNT, scores);
