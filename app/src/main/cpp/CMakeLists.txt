@@ -16,16 +16,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(EI_SDK_FOLDER edge-impulse-sdk)
 
-add_definitions(-DEI_CLASSIFIER_ENABLE_DETECTION_POSTPROCESS_OP=1
-    -DEI_CLASSIFIER_USE_FULL_TFLITE=1
-    -DNDEBUG
-)
+# NOTE: Removed global add_definitions to prevent conflicts between audio and activity models
+# Each target now has its own compile definitions
 
 link_directories(${CMAKE_SOURCE_DIR}/tflite/android64)
 
 # Create native library
 add_library(${CMAKE_PROJECT_NAME} SHARED
         audio-classifier.cpp)
+
+# Audio model specific compile definitions
+target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+    -DEI_CLASSIFIER_ENABLE_DETECTION_POSTPROCESS_OP=1
+    -DEI_CLASSIFIER_USE_FULL_TFLITE=1
+    -DNDEBUG
+)
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
         .
@@ -59,6 +64,71 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${EI_C_SOURCE_FILES} ${EI_CPP_SOURC
 
 # Link TensorFlow Lite and dependencies
 target_link_libraries(${CMAKE_PROJECT_NAME}
+        android
+        log
+        tensorflow-lite
+        farmhash
+        fft2d_fftsg
+        fft2d_fftsg2d
+        ruy
+        XNNPACK
+        cpuinfo
+        pthreadpool)
+
+# =============================================================================
+# ACTIVITY RECOGNITION LIBRARY
+# =============================================================================
+
+project("vyloedge_activity")
+
+set(ACTIVITY_SDK_FOLDER activity-model/edge-impulse-sdk)
+
+link_directories(${CMAKE_SOURCE_DIR}/tflite/android64)
+
+# Create activity classifier library
+add_library(vyloedge_activity SHARED
+        activity-classifier.cpp)
+
+# Activity model specific compile definitions (isolated from audio model)
+target_compile_definitions(vyloedge_activity PRIVATE
+    -DEI_CLASSIFIER_ENABLE_DETECTION_POSTPROCESS_OP=1
+    -DEI_CLASSIFIER_USE_FULL_TFLITE=1
+    -DNDEBUG
+)
+
+target_include_directories(vyloedge_activity PRIVATE
+        activity-model
+        .
+)
+
+# Collect C source files from Activity Model SDK
+file(GLOB ACTIVITY_C_SOURCE_FILES
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/CMSIS/DSP/Source/TransformFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/CMSIS/DSP/Source/CommonTables/*.c"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/CMSIS/DSP/Source/BasicMathFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/CMSIS/DSP/Source/ComplexMathFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/CMSIS/DSP/Source/FastMathFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/CMSIS/DSP/Source/SupportFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/CMSIS/DSP/Source/MatrixFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/CMSIS/DSP/Source/StatisticsFunctions/*.c"
+)
+
+# Collect C++ source files from Activity Model SDK
+file(GLOB ACTIVITY_CPP_SOURCE_FILES
+        "${CMAKE_SOURCE_DIR}/activity-model/tflite-model/*.cpp"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/dsp/kissfft/*.cpp"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/dsp/dct/*.cpp"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/dsp/memory.cpp"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/porting/posix/*.c*"
+        "${CMAKE_SOURCE_DIR}/activity-model/edge-impulse-sdk/porting/mingw32/*.c*"
+)
+
+LIST(APPEND ACTIVITY_CPP_SOURCE_FILES "${ACTIVITY_SDK_FOLDER}/tensorflow/lite/c/common.c")
+
+target_sources(vyloedge_activity PRIVATE ${ACTIVITY_C_SOURCE_FILES} ${ACTIVITY_CPP_SOURCE_FILES})
+
+# Link TensorFlow Lite for activity classifier
+target_link_libraries(vyloedge_activity
         android
         log
         tensorflow-lite
