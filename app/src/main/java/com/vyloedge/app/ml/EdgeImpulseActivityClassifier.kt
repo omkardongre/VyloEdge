@@ -15,24 +15,30 @@ class EdgeImpulseActivityClassifier {
     companion object {
         private const val TAG = "ActivityClassifier"
         
-        // Activity labels (update after training model)
-        val ACTIVITY_LABELS = arrayOf(
-            "walking",
-            "running",
-            "sitting",
-            "standing",
-            "driving",
-            "lying"
-        )
-        
         init {
             try {
-                // TODO: Load native library when model is ready
-                // System.loadLibrary("vyloedge_activity_classifier")
-                Log.i(TAG, "Activity classifier initialized (model pending)")
+                System.loadLibrary("vyloedge_activity")
+                Log.i(TAG, "✅ Activity classifier native library loaded")
             } catch (e: UnsatisfiedLinkError) {
-                Log.e(TAG, "Failed to load native library", e)
+                Log.e(TAG, "❌ Failed to load native library", e)
+                throw e
             }
+        }
+    }
+    
+    // Native methods
+    private external fun nativeClassify(imuData: FloatArray): FloatArray?
+    private external fun getSampleCount(): Int
+    private external fun getFrequency(): Int
+    private external fun getLabels(): Array<String>
+    
+    // Get activity labels from model
+    val ACTIVITY_LABELS: Array<String> by lazy {
+        try {
+            getLabels()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to get labels from model", e)
+            arrayOf("laying", "sitting", "standing", "walking", "walking_downstairs", "walking_upstairs")
         }
     }
     
@@ -52,50 +58,36 @@ class EdgeImpulseActivityClassifier {
      * @return List of activity results sorted by confidence
      */
     fun classify(imuData: FloatArray): List<ActivityResult> {
-        // TODO: Replace with actual Edge Impulse model inference
-        // For now, return mock data for development
-        
         Log.d(TAG, "classify() - received ${imuData.size} IMU samples")
         
-        if (imuData.size != 1200) {
-            Log.w(TAG, "Expected 1200 samples, got ${imuData.size}")
+        // Verify input size
+        val expectedSize = try { getSampleCount() } catch (e: Exception) { 1200 }
+        if (imuData.size != expectedSize) {
+            Log.w(TAG, "⚠️ Expected $expectedSize samples, got ${imuData.size}")
         }
         
-        // Calculate motion intensity from accelerometer data (first 600 values)
-        var totalMotion = 0f
-        for (i in 0 until minOf(600, imuData.size) step 3) {
-            val ax = imuData[i]
-            val ay = imuData[i + 1]
-            val az = imuData[i + 2]
-            totalMotion += kotlin.math.sqrt(ax * ax + ay * ay + az * az)
-        }
-        val avgMotion = totalMotion / 200f
-        
-        // Simple mock classification based on motion intensity
-        val results = when {
-            avgMotion > 15f -> listOf(
-                ActivityResult("running", 0.75f, 1),
-                ActivityResult("walking", 0.15f, 0),
-                ActivityResult("sitting", 0.05f, 2)
-            )
-            avgMotion > 12f -> listOf(
-                ActivityResult("walking", 0.80f, 0),
-                ActivityResult("running", 0.10f, 1),
-                ActivityResult("standing", 0.05f, 3)
-            )
-            avgMotion > 10f -> listOf(
-                ActivityResult("standing", 0.70f, 3),
-                ActivityResult("sitting", 0.20f, 2),
-                ActivityResult("walking", 0.05f, 0)
-            )
-            else -> listOf(
-                ActivityResult("sitting", 0.85f, 2),
-                ActivityResult("lying", 0.10f, 5),
-                ActivityResult("standing", 0.03f, 3)
-            )
+        // Run native classification
+        val scores = nativeClassify(imuData)
+        if (scores == null) {
+            Log.e(TAG, "❌ Native classification failed, returning empty")
+            return emptyList()
         }
         
-        Log.d(TAG, "🏃 Top activity: ${results[0].activity} (${(results[0].confidence * 100).toInt()}%)")
+        // Convert scores to results
+        val results = ACTIVITY_LABELS.mapIndexed { index, label ->
+            ActivityResult(
+                activity = label,
+                confidence = scores.getOrNull(index) ?: 0f,
+                index = index
+            )
+        }.sortedByDescending { it.confidence }
+        
+        // Log top result
+        val top = results.firstOrNull()
+        if (top != null) {
+            val confidencePercent = (top.confidence * 100).toInt()
+            Log.d(TAG, "🏃 Top activity: ${top.activity} ($confidencePercent%)")
+        }
         
         return results
     }

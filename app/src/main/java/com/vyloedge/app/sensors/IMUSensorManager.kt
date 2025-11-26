@@ -19,9 +19,10 @@ class IMUSensorManager(context: Context) : SensorEventListener {
     
     companion object {
         private const val TAG = "IMUSensorManager"
-        private const val SAMPLING_RATE_US = 10000 // 100Hz = 10ms = 10000us
-        private const val WINDOW_SIZE_MS = 2000 // 2 seconds for classification
-        private const val SAMPLES_PER_WINDOW = 200 // 100Hz * 2s = 200 samples
+        // UPDATED: Match Edge Impulse model training configuration
+        private const val SAMPLING_RATE_US = 20000 // 50Hz = 20ms = 20000us (was 10000 for 100Hz)
+        private const val WINDOW_SIZE_MS = 2560 // 2.56 seconds (was 2000ms)
+        private const val SAMPLES_PER_WINDOW = 128 // 50Hz * 2.56s = 128 samples (was 200)
     }
     
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -89,7 +90,7 @@ class IMUSensorManager(context: Context) : SensorEventListener {
         if (registered) {
             isRecording = true
             _sensorState.value = SensorState.RECORDING
-            Log.i(TAG, "Started IMU recording at 100Hz")
+            Log.i(TAG, "Started IMU recording at 50Hz (128 samples, 2.56s window)")
         } else {
             Log.e(TAG, "Failed to register sensor listeners")
             _sensorState.value = SensorState.ERROR("Failed to start sensors")
