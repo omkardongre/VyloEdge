@@ -29,6 +29,10 @@ class ObjectDetectionService(
     private var imageRotation = 0
     private lateinit var imageProcessingOptions: com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
     
+    // Flag to suppress callbacks when camera is stopping
+    @Volatile
+    private var isStopping = false
+    
     companion object {
         private const val TAG = "ObjectDetectionService"
         const val DELEGATE_CPU = 0
@@ -152,6 +156,12 @@ class ObjectDetectionService(
      * Return detection results to listener
      */
     private fun returnLivestreamResult(result: ObjectDetectorResult, input: MPImage) {
+        // Skip callbacks if stopping - prevents stale results after camera stops
+        if (isStopping) {
+            Log.d(TAG, "Ignoring detection result - service is stopping")
+            return
+        }
+        
         val inferenceTime = System.currentTimeMillis() - result.timestampMs()
         val detectionCount = result.detections().size
         
@@ -183,9 +193,26 @@ class ObjectDetectionService(
     }
     
     /**
+     * Mark service as stopping - suppresses any pending callbacks
+     */
+    fun stopDetection() {
+        isStopping = true
+        Log.d(TAG, "Detection marked as stopping - callbacks will be ignored")
+    }
+    
+    /**
+     * Resume detection (call when starting camera again)
+     */
+    fun resumeDetection() {
+        isStopping = false
+        Log.d(TAG, "Detection resumed")
+    }
+    
+    /**
      * Clear and release detector resources
      */
     fun clearDetector() {
+        isStopping = true
         objectDetector?.close()
         objectDetector = null
     }

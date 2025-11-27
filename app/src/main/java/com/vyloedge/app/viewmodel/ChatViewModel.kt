@@ -5,6 +5,8 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vyloedge.app.audio.ClassificationService
+import com.vyloedge.app.context.ContextManager
+import com.vyloedge.app.context.PromptBuilder
 import com.vyloedge.app.data.Message
 import com.vyloedge.app.data.MessageType
 import com.vyloedge.app.ml.GemmaInferenceService
@@ -12,12 +14,15 @@ import com.vyloedge.app.ml.GemmaModel
 import com.vyloedge.app.sensors.ActivityRecognitionService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * ViewModel for chat interface with audio classification
+ * ViewModel for chat interface with multimodal context-aware prompting
  */
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     
@@ -32,9 +37,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     
     private val _isTrackingActivity = MutableStateFlow(false)
     val isTrackingActivity: StateFlow<Boolean> = _isTrackingActivity.asStateFlow()
-    
-    private val _currentActivity = MutableStateFlow<String?>(null)
-    val currentActivity: StateFlow<String?> = _currentActivity.asStateFlow()
     
     private val _isLlmReady = MutableStateFlow(false)
     val isLlmReady: StateFlow<Boolean> = _isLlmReady.asStateFlow()
@@ -52,6 +54,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val classificationService = ClassificationService(application)
     private val activityService = ActivityRecognitionService(application)
     private val gemmaService = GemmaInferenceService(application)
+    
+    // Context management
+    private val contextManager = ContextManager(application)
+    private val promptBuilder = PromptBuilder()
+    
+    // Expose current activity for UI
+    val currentActivity: StateFlow<String?> = contextManager.currentContext
+        .map { it.currentActivity }
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+    
+    // Expose current audio for UI  
+    val currentAudio: StateFlow<String?> = contextManager.currentContext
+        .map { it.recentSounds.firstOrNull() }
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+        
+    // Expose current vision for UI (Single Source of Truth)
+    val currentVisionContext: StateFlow<List<String>> = contextManager.currentContext
+        .map { it.visibleObjects }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     
     companion object {
         private const val TAG = "ChatViewModel"
@@ -135,20 +156,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (_isListening.value) return
         
         if (!hasAudioPermission()) {
-            addMessage(
-                content = "⚠️ Microphone permission required",
-                isUser = false,
-                type = MessageType.SYSTEM
-            )
+            // Don't spam chat - just silently fail or log
             return
         }
         
         _isListening.value = true
-        addMessage(
-            content = "🎤 Listening for audio events...",
-            isUser = false,
-            type = MessageType.SYSTEM
-        )
+        // REMOVED: Chat message spam
         
         classificationService.start { label, confidence ->
             onAudioEventDetected(label, confidence)
@@ -163,12 +176,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         
         _isListening.value = false
         classificationService.stop()
-        
-        addMessage(
-            content = "🔇 Stopped listening",
-            isUser = false,
-            type = MessageType.SYSTEM
-        )
+        // REMOVED: Chat message spam
     }
     
     /**
@@ -273,24 +281,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Build prompt with context (audio, vision, activity)
      */
     private fun buildPrompt(userMessage: String): String {
-        val contextParts = mutableListOf<String>()
+        // Update time context
+        contextManager.updateTimeOfDay()
         
-        // Add vision context
-        if (_detectedObjects.value.isNotEmpty()) {
-            val objects = _detectedObjects.value.take(5).joinToString(", ")
-            contextParts.add("I see: $objects")
-        }
+        // Get current aggregated context
+        val context = contextManager.getCurrentContext()
         
-        // Add activity context (if available - future)
-        // Add audio context (if available - future)
-        // Add time/location context (if available - future)
+        // Detect if this is a "point and ask" query
+        val isPointingQuery = _isVisionActive.value && 
+            promptBuilder.isPointingQuestion(userMessage) &&
+            context.visibleObjects.isNotEmpty()
         
-        return if (contextParts.isNotEmpty()) {
-            val context = contextParts.joinToString(" | ")
-            "[Context: $context]\n\nUser: $userMessage"
+        return if (isPointingQuery) {
+            promptBuilder.buildPointAndAskPrompt(userMessage, context.visibleObjects)
+        } else if (hasContext(context)) {
+            promptBuilder.buildContextualPrompt(userMessage, context)
         } else {
-            userMessage
+            promptBuilder.buildSimplePrompt(userMessage)
         }
+    }
+    
+    private fun hasContext(context: com.vyloedge.app.context.UserContext): Boolean {
+        return context.currentActivity != null ||
+               context.recentSounds.isNotEmpty() ||
+               context.visibleObjects.isNotEmpty() ||
+               context.timeOfDay.isNotEmpty()
     }
     
     /**
@@ -298,6 +313,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun updateDetectedObjects(objects: List<String>) {
         _detectedObjects.value = objects
+        contextManager.updateVisibleObjects(objects)
     }
     
     /**
@@ -311,12 +327,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Handle audio event detection
      */
     private fun onAudioEventDetected(eventName: String, confidence: Float) {
-        val confidencePercent = (confidence * 100).toInt()
-        addMessage(
-            content = "🔊 $eventName ($confidencePercent%)",
-            isUser = false,
-            type = MessageType.AUDIO_EVENT
-        )
+        // Update context manager (no chat spam)
+        val recentSounds = listOf(eventName)
+        contextManager.updateSounds(recentSounds)
     }
     
     /**
@@ -326,11 +339,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (_isTrackingActivity.value) return
         
         _isTrackingActivity.value = true
-        addMessage(
-            content = "🏃 Tracking your activity...",
-            isUser = false,
-            type = MessageType.SYSTEM
-        )
+        // No chat message - status shown in Context Bar
         
         activityService.start { activity, confidence ->
             onActivityDetected(activity, confidence)
@@ -345,26 +354,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         
         _isTrackingActivity.value = false
         activityService.stop()
-        _currentActivity.value = null
-        
-        addMessage(
-            content = "⏸️ Stopped activity tracking",
-            isUser = false,
-            type = MessageType.SYSTEM
-        )
+        contextManager.updateActivity(null)
+        // No chat message - status shown in Context Bar
     }
     
     /**
      * Handle activity detection
      */
     private fun onActivityDetected(activity: String, confidence: Float) {
-        _currentActivity.value = activity
-        val confidencePercent = (confidence * 100).toInt()
-        addMessage(
-            content = "🏃 Activity: $activity ($confidencePercent%)",
-            isUser = false,
-            type = MessageType.SYSTEM
-        )
+        contextManager.updateActivity(activity)
+        // No chat message - shown in Context Status Bar only
+    }
+    
+    /**
+     * Clear vision context (like stopActivityTracking)
+     */
+    fun clearVisionContext() {
+        _detectedObjects.value = emptyList()
+        _isVisionActive.value = false
+        contextManager.updateVisibleObjects(emptyList())
+    }
+    
+    /**
+     * Clear audio context (like stopActivityTracking)
+     */
+    fun clearAudioContext() {
+        contextManager.updateSounds(emptyList())
     }
     
     /**
