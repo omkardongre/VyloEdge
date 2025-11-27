@@ -32,7 +32,7 @@ fun VyloEdgeApp(
             }
         )
     } else {
-        ChatScreen(viewModel = chatViewModel)
+        ChatScreen(chatViewModel = chatViewModel)
     }
 }
 

@@ -3,6 +3,7 @@ package com.vyloedge.app.ui.screens
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,9 +15,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Camera
+import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -30,13 +34,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vyloedge.app.ui.components.ChatInputField
 import com.vyloedge.app.ui.components.MessageBubble
 import com.vyloedge.app.viewmodel.ChatViewModel
+import com.vyloedge.app.viewmodel.VisionViewModel
 
 /**
  * Main chat screen with message list, input field, and microphone button
@@ -44,23 +55,44 @@ import com.vyloedge.app.viewmodel.ChatViewModel
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
-    viewModel: ChatViewModel = viewModel(),
+    chatViewModel: ChatViewModel = viewModel(),
+    visionViewModel: VisionViewModel = viewModel(),
     modifier: Modifier = Modifier
 ) {
-    val messages by viewModel.messages.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
-    val isListening by viewModel.isListening.collectAsState()
-    val isTrackingActivity by viewModel.isTrackingActivity.collectAsState()
-    val currentActivity by viewModel.currentActivity.collectAsState()
+    val messages by chatViewModel.messages.collectAsState()
+    val isLoading by chatViewModel.isLoading.collectAsState()
+    val isListening by chatViewModel.isListening.collectAsState()
+    val isTrackingActivity by chatViewModel.isTrackingActivity.collectAsState()
+    val isLlmReady by chatViewModel.isLlmReady.collectAsState()
+    
+    // Vision states
+    val detectedObjects by visionViewModel.detectedObjects.collectAsState()
+    val isCameraActive by visionViewModel.isCameraActive.collectAsState()
+    
+    // Track camera permission state
+    var cameraPermissionGranted by remember { mutableStateOf(false) }
+    
+    // Update chat context when objects detected
+    LaunchedEffect(detectedObjects) {
+        chatViewModel.updateDetectedObjects(detectedObjects)
+    }
     val listState = rememberLazyListState()
     
     // Permission launcher
     val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
+        contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) {
-            viewModel.startListening()
+            // Will be used for camera or audio
         }
+    }
+    
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    
+    // Initialize vision services once
+    LaunchedEffect(Unit) {
+        visionViewModel.initializeVision()
     }
     
     // Auto-scroll to bottom when new message arrives
@@ -69,6 +101,14 @@ fun ChatScreen(
             listState.animateScrollToItem(messages.size - 1)
         }
     }
+    
+    // Camera permission handler with proper state
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        cameraPermissionGranted = isGranted
+    }
+
     
     Scaffold(
         topBar = {
@@ -82,9 +122,9 @@ fun ChatScreen(
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
-                        if (isTrackingActivity && currentActivity != null) {
+                        if (isTrackingActivity && chatViewModel.currentActivity.collectAsState().value != null) {
                             Text(
-                                "🏃 $currentActivity",
+                                "🏃 ${chatViewModel.currentActivity.collectAsState().value}",
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
@@ -108,24 +148,89 @@ fun ChatScreen(
                         CircularProgressIndicator()
                     }
                 }
+                // Camera preview overlay (when permission granted)
+                if (cameraPermissionGranted) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp)
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                PreviewView(ctx).apply {
+                                    // Start camera with this preview
+                                    if (!isCameraActive) {
+                                        visionViewModel.startCamera(lifecycleOwner, this)
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(8.dp)
+                        )
+                        
+                        // Overlay text
+                        if (isCameraActive) {
+                            Text(
+                                "📷 Detecting...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(12.dp)
+                            )
+                        }
+                    }
+                }
+                
+
+                
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ChatInputField(
                         onSendMessage = { text ->
-                            viewModel.sendMessage(text)
+                            chatViewModel.sendMessage(text)
                         },
                         enabled = !isLoading,
                         modifier = Modifier.weight(1f)
                     )
+                    
+                    // Camera toggle button (PRODUCTION - Real detection)
+                    FloatingActionButton(
+                        onClick = {
+                            if (!cameraPermissionGranted) {
+                                // Request camera permission
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            } else if (!isCameraActive) {
+                                // Permission already granted, ask to start camera again
+                                // This triggers the AndroidView creation which calls startCamera
+                                cameraPermissionGranted = true
+                            } else {
+                                // Stop camera
+                                visionViewModel.stopCamera()
+                                cameraPermissionGranted = false
+                            }
+                        },
+                        containerColor = if (isCameraActive)
+                            MaterialTheme.colorScheme.tertiary
+                        else
+                            MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Camera,
+                            contentDescription = if (isCameraActive) "Stop camera" else "Start camera"
+                        )
+                    }
                     // Activity tracking button
                     FloatingActionButton(
                         onClick = {
                             if (isTrackingActivity) {
-                                viewModel.stopActivityTracking()
+                                chatViewModel.stopActivityTracking()
                             } else {
-                                viewModel.startActivityTracking()
+                                chatViewModel.startActivityTracking()
                             }
                         },
                         containerColor = if (isTrackingActivity)
@@ -143,27 +248,52 @@ fun ChatScreen(
             }
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    if (isListening) {
-                        viewModel.stopListening()
-                    } else {
-                        if (viewModel.hasAudioPermission()) {
-                            viewModel.startListening()
-                        } else {
-                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    }
-                },
-                containerColor = if (isListening) 
-                    MaterialTheme.colorScheme.error 
-                else 
-                    MaterialTheme.colorScheme.primary
-            ) {
-                Icon(
-                    imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
-                    contentDescription = if (isListening) "Stop listening" else "Start listening"
+            Column(horizontalAlignment = Alignment.End) {
+                AssistChip(
+                    onClick = { /* No action */ },
+                    label = { Text(if (isLlmReady) "Ready" else "Offline") },
+                    colors = androidx.compose.material3.AssistChipDefaults.assistChipColors(
+                        containerColor = if (isLlmReady)
+                            MaterialTheme.colorScheme.primary
+                        else
+                            MaterialTheme.colorScheme.error,
+                        labelColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
+                
+                // Show detected objects if camera active
+                if (isCameraActive && detectedObjects.isNotEmpty()) {
+                    Text(
+                        modifier = Modifier.padding(bottom = 8.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        text = "👁 ${detectedObjects.take(3).joinToString(", ")}"
+                    )
+                }
+                
+                FloatingActionButton(
+                    onClick = {
+                        if (isListening) {
+                            chatViewModel.stopListening()
+                        } else {
+                            if (chatViewModel.hasAudioPermission()) {
+                                chatViewModel.startListening()
+                            } else {
+                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    },
+                    containerColor = if (isListening)
+                        MaterialTheme.colorScheme.error
+                    else
+                        MaterialTheme.colorScheme.primary
+                ) {
+                    Icon(
+                        imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                        contentDescription = if (isListening) "Stop listening" else "Start listening"
+                    )
+                }
             }
         },
         modifier = modifier
