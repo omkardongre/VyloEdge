@@ -1,16 +1,19 @@
 package com.vyloedge.app.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
@@ -22,50 +25,61 @@ import java.util.Locale
 
 /**
  * Displays a single chat message bubble
+ * Using Jetchat (Google Compose Sample) pattern
  */
 @Composable
 fun MessageBubble(
     message: Message,
     modifier: Modifier = Modifier
 ) {
-    val alignment = if (message.isUser) Alignment.CenterEnd else Alignment.CenterStart
-    val backgroundColor = when {
+    val isFromUser = message.isUser
+    
+    val backgroundBubbleColor = when {
         message.type == MessageType.SYSTEM -> MaterialTheme.colorScheme.surfaceVariant
         message.type == MessageType.AUDIO_EVENT -> MaterialTheme.colorScheme.tertiaryContainer
-        message.isUser -> MaterialTheme.colorScheme.primaryContainer
+        isFromUser -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.secondaryContainer
     }
-    val textColor = when {
-        message.type == MessageType.SYSTEM -> MaterialTheme.colorScheme.onSurfaceVariant
-        message.type == MessageType.AUDIO_EVENT -> MaterialTheme.colorScheme.onTertiaryContainer
-        message.isUser -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSecondaryContainer
+    
+    val bubbleShape = if (isFromUser) {
+        RoundedCornerShape(16.dp, 4.dp, 16.dp, 16.dp)
+    } else {
+        RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp)
     }
     
-    Box(
+    val spaceBetweenMessages = Modifier.padding(top = 4.dp)
+    
+    // Jetchat pattern: Row for alignment
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        contentAlignment = alignment
+            .then(spaceBetweenMessages),
+        horizontalArrangement = if (isFromUser) Arrangement.End else Arrangement.Start
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 280.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(backgroundColor)
-                .padding(12.dp)
+                .widthIn(max = 340.dp)  // Limit max width, don't force it
+                .padding(horizontal = 8.dp)
         ) {
-            Text(
-                text = message.content,
-                style = MaterialTheme.typography.bodyLarge,
-                color = textColor
-            )
+            // Jetchat pattern: Surface wraps the content
+            Surface(
+                color = backgroundBubbleColor,
+                shape = bubbleShape
+            ) {
+                // Use simple Text inside Surface
+                Text(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
             
+            // Timestamp
             Text(
                 text = formatTimestamp(message.timestamp),
                 style = MaterialTheme.typography.labelSmall,
-                color = textColor.copy(alpha = 0.7f),
-                modifier = Modifier.padding(top = 4.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, top = 2.dp)
             )
         }
     }

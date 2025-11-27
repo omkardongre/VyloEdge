@@ -1,11 +1,14 @@
 package com.vyloedge.app.viewmodel
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.vyloedge.app.audio.ClassificationService
 import com.vyloedge.app.data.Message
 import com.vyloedge.app.data.MessageType
+import com.vyloedge.app.ml.GemmaInferenceService
+import com.vyloedge.app.ml.GemmaModel
 import com.vyloedge.app.sensors.ActivityRecognitionService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,20 +36,82 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _currentActivity = MutableStateFlow<String?>(null)
     val currentActivity: StateFlow<String?> = _currentActivity.asStateFlow()
     
+    private val _isLlmReady = MutableStateFlow(false)
+    val isLlmReady: StateFlow<Boolean> = _isLlmReady.asStateFlow()
+    
+    private val _llmError = MutableStateFlow<String?>(null)
+    val llmError: StateFlow<String?> = _llmError.asStateFlow()
+    
     private val classificationService = ClassificationService(application)
     private val activityService = ActivityRecognitionService(application)
+    private val gemmaService = GemmaInferenceService(application)
+    
+    companion object {
+        private const val TAG = "ChatViewModel"
+    }
     
     init {
-        // Add welcome message
-        addMessage(
-            content = "Hello! I'm VyloEdge. Tap the microphone button to start listening for audio events.",
-            isUser = false,
-            type = MessageType.SYSTEM
-        )
-        
         // Initialize services
         classificationService.initialize()
         activityService.initialize()
+        
+        // Check if LLM model is available
+        initializeLlm()
+    }
+    
+    /**
+     * Initialize Gemma LLM if model is available
+     */
+    private fun initializeLlm() {
+        viewModelScope.launch {
+            try {
+                val selectedModel = GemmaModel.selectedModel
+                val modelExists = GemmaModel.modelExists(
+                    getApplication<Application>().filesDir.absolutePath,
+                    selectedModel
+                )
+                
+                if (modelExists) {
+                    Log.d(TAG, "Found model: ${selectedModel.modelName}, initializing...")
+                    
+                    // Clear any previous messages
+                    _messages.value = emptyList()
+                    
+                    addMessage(
+                        content = "🤖 Initializing AI model...",
+                        isUser = false,
+                        type = MessageType.SYSTEM
+                    )
+                    
+                    gemmaService.initialize(selectedModel)
+                    _isLlmReady.value = true
+                    
+                    // Clear initialization message and show welcome
+                    _messages.value = emptyList()
+                    addMessage(
+                        content = "Hello! I'm VyloEdge, your on-device AI assistant. I can understand your questions and the world around you. How can I help?",
+                        isUser = false,
+                        type = MessageType.SYSTEM
+                    )
+                } else {
+                    Log.w(TAG, "Model not found: ${selectedModel.modelName}")
+                    addMessage(
+                        content = "⚠️ AI model not installed. Please download a model from settings.",
+                        isUser = false,
+                        type = MessageType.SYSTEM
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to initialize LLM: ${e.message}", e)
+                _llmError.value = e.message
+                _messages.value = emptyList()
+                addMessage(
+                    content = "❌ Failed to load AI model: ${e.message}",
+                    isUser = false,
+                    type = MessageType.SYSTEM
+                )
+            }
+        }
     }
     
     /**
@@ -124,23 +189,91 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun sendMessage(text: String) {
         if (text.isBlank()) return
         
+        val trimmedText = text.trim()
+        
         // Add user message
         addMessage(
-            content = text.trim(),
+            content = trimmedText,
             isUser = true
         )
         
-        // TODO: Process with AI (Week 3)
-        // For now, just echo back
-        viewModelScope.launch {
-            _isLoading.value = true
-            kotlinx.coroutines.delay(500) // Simulate processing
+        // Check if LLM is ready
+        if (!_isLlmReady.value) {
             addMessage(
-                content = "I received your message: \"$text\"",
-                isUser = false
+                content = "⚠️ AI model not ready. Please wait for initialization or download a model.",
+                isUser = false,
+                type = MessageType.SYSTEM
             )
-            _isLoading.value = false
+            return
         }
+        
+        // Generate response with LLM
+        viewModelScope.launch {
+            try {
+                _isLoading.value = true
+                
+                // Build prompt (simple for now, will enhance in Phase 3)
+                val prompt = buildPrompt(trimmedText)
+                
+                // Create empty assistant message for streaming
+                val assistantMessage = Message(
+                    content = "",
+                    isUser = false
+                )
+                
+                // Add to messages and get its index
+                _messages.update { it + assistantMessage }
+                val messageIndex = _messages.value.size - 1
+                
+                // Variable to accumulate the full response
+                var fullResponse = ""
+                
+                // Generate response with streaming
+                gemmaService.generateResponseStreaming(prompt) { partialResponse ->
+                    // Accumulate the response
+                    fullResponse += partialResponse
+                    
+                    // Update the message at the specific index
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                        _messages.update { messages ->
+                            messages.toMutableList().apply {
+                                if (size > messageIndex) {
+                                    this[messageIndex] = this[messageIndex].copy(
+                                        content = fullResponse
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                
+                Log.d(TAG, "Response generated successfully")
+                
+            } catch (e: Exception) {
+                Log.e(TAG, "Error generating response: ${e.message}", e)
+                addMessage(
+                    content = "❌ Error: ${e.message}",
+                    isUser = false,
+                    type = MessageType.SYSTEM
+                )
+            } finally {
+                _isLoading.value = false
+            }
+        }
+    }
+    
+    /**
+     * Build prompt for LLM (simple version for Phase 1)
+     * Will be enhanced in Phase 3 with context
+     */
+    private fun buildPrompt(userQuery: String): String {
+        return """
+            You are VyloEdge, a helpful AI assistant running on an Android device.
+            You answer questions concisely and accurately.
+            
+            User: $userQuery
+            Assistant:
+        """.trimIndent()
     }
     
     /**
@@ -210,9 +343,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _messages.value = emptyList()
     }
     
+    /**
+     * Retry LLM initialization
+     */
+    fun retryLlmInit() {
+        initializeLlm()
+    }
+    
     override fun onCleared() {
         super.onCleared()
         classificationService.release()
         activityService.release()
+        gemmaService.close()
     }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -171,12 +172,13 @@ fun ChatScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues),
-            reverseLayout = false  // Messages flow from top to bottom
+                .padding(paddingValues)
+                .imePadding()  // Fix keyboard scroll issue
         ) {
             items(
-                items = messages,
-                key = { message -> message.id }  // Unique key for efficient recomposition
+                items = messages
+                // REMOVED key: When streaming updates message.content, same ID causes Compose
+                // to replace item instead of updating it, showing only last word
             ) { message ->
                 MessageBubble(message = message)
             }
