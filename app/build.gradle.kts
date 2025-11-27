@@ -81,6 +81,12 @@ dependencies {
     // Material Icons Extended (for Mic, Stop icons)
     implementation("androidx.compose.material:material-icons-extended:1.6.0")
     
+    // MediaPipe LLM Inference API (Gemma integration)
+    implementation("com.google.mediapipe:tasks-genai:0.10.29")
+    
+    // OkHttp for model download
+    implementation("com.squareup.okhttp3:okhttp:4.9.3")
+    
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
