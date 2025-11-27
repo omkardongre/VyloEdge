@@ -2,7 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Network permission for model downloads -->
     <uses-permission android:name="android.permission.INTERNET" />
+    
+    <!--Camera permission for real-time vision -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    
+    <!-- Audio permission for voice commands (future) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application

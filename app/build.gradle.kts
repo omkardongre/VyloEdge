@@ -81,8 +81,18 @@ dependencies {
     // Material Icons Extended (for Mic, Stop icons)
     implementation("androidx.compose.material:material-icons-extended:1.6.0")
     
-    // MediaPipe LLM Inference API (Gemma integration)
+    // MediaPipe LLM Inference API (Qwen integration)
     implementation("com.google.mediapipe:tasks-genai:0.10.29")
+    
+    // MediaPipe Vision API (Object Detection)
+    implementation("com.google.mediapipe:tasks-vision:0.10.29")
+    
+    // CameraX for real-time camera feed
+    val camerax_version = "1.3.1"
+    implementation("androidx.camera:camera-core:$camerax_version")
+    implementation("androidx.camera:camera-camera2:$camerax_version")
+    implementation("androidx.camera:camera-lifecycle:$camerax_version")
+    implementation("androidx.camera:camera-view:$camerax_version")
     
     // OkHttp for model download
     implementation("com.squareup.okhttp3:okhttp:4.9.3")

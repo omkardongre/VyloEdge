@@ -42,6 +42,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _llmError = MutableStateFlow<String?>(null)
     val llmError: StateFlow<String?> = _llmError.asStateFlow()
     
+    // Vision context
+    private val _detectedObjects = MutableStateFlow<List<String>>(emptyList())
+    val detectedObjects: StateFlow<List<String>> = _detectedObjects.asStateFlow()
+    
+    private val _isVisionActive = MutableStateFlow(false)
+    val isVisionActive: StateFlow<Boolean> = _isVisionActive.asStateFlow()
+    
     private val classificationService = ClassificationService(application)
     private val activityService = ActivityRecognitionService(application)
     private val gemmaService = GemmaInferenceService(application)
@@ -263,17 +270,41 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
     
     /**
-     * Build prompt for LLM (simple version for Phase 1)
-     * Will be enhanced in Phase 3 with context
+     * Build prompt with context (audio, vision, activity)
      */
-    private fun buildPrompt(userQuery: String): String {
-        return """
-            You are VyloEdge, a helpful AI assistant running on an Android device.
-            You answer questions concisely and accurately.
-            
-            User: $userQuery
-            Assistant:
-        """.trimIndent()
+    private fun buildPrompt(userMessage: String): String {
+        val contextParts = mutableListOf<String>()
+        
+        // Add vision context
+        if (_detectedObjects.value.isNotEmpty()) {
+            val objects = _detectedObjects.value.take(5).joinToString(", ")
+            contextParts.add("I see: $objects")
+        }
+        
+        // Add activity context (if available - future)
+        // Add audio context (if available - future)
+        // Add time/location context (if available - future)
+        
+        return if (contextParts.isNotEmpty()) {
+            val context = contextParts.joinToString(" | ")
+            "[Context: $context]\n\nUser: $userMessage"
+        } else {
+            userMessage
+        }
+    }
+    
+    /**
+     * Update detected objects from vision pipeline
+     */
+    fun updateDetectedObjects(objects: List<String>) {
+        _detectedObjects.value = objects
+    }
+    
+    /**
+     * Toggle vision detection
+     */
+    fun setVisionActive(active: Boolean) {
+        _isVisionActive.value = active
     }
     
     /**
