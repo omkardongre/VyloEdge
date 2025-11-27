@@ -96,7 +96,9 @@ fun ModelDownloadScreen(
         Button(
             onClick = onContinue,
             enabled = selectedModel != null && installedModels.contains(selectedModel),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
         ) {
             Text("Continue")
         }

@@ -4,29 +4,34 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Camera
-import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.zIndex
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -45,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vyloedge.app.ui.components.ChatInputField
+import com.vyloedge.app.ui.components.ContextStatusBar
 import com.vyloedge.app.ui.components.MessageBubble
 import com.vyloedge.app.viewmodel.ChatViewModel
 import com.vyloedge.app.viewmodel.VisionViewModel
@@ -69,14 +75,33 @@ fun ChatScreen(
     val detectedObjects by visionViewModel.detectedObjects.collectAsState()
     val isCameraActive by visionViewModel.isCameraActive.collectAsState()
     
+    // Get current activity for context bar
+    val currentActivity by chatViewModel.currentActivity.collectAsState()
+    
+    // Get current audio for context bar
+    val currentAudio by chatViewModel.currentAudio.collectAsState()
+    
+    // Get current vision for context bar (Single Source of Truth)
+    val currentVisionContext by chatViewModel.currentVisionContext.collectAsState()
+    
     // Track camera permission state
     var cameraPermissionGranted by remember { mutableStateOf(false) }
+    // Track if user wants camera preview visible
+    var showCameraPreview by remember { mutableStateOf(false) }
     
     // Update chat context when objects detected
     LaunchedEffect(detectedObjects) {
         chatViewModel.updateDetectedObjects(detectedObjects)
     }
+    
     val listState = rememberLazyListState()
+    
+    // Only scroll to bottom when a new message arrives (not when keyboard opens)
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size - 1)
+        }
+    }
     
     // Permission launcher
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -95,187 +120,62 @@ fun ChatScreen(
         visionViewModel.initializeVision()
     }
     
-    // Auto-scroll to bottom when new message arrives
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
-        }
-    }
+    // REMOVED AUTO-SCROLL - was hiding messages when typing
+    // Let user control scroll position manually
     
     // Camera permission handler with proper state
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         cameraPermissionGranted = isGranted
+        if (isGranted) {
+            showCameraPreview = true
+        }
     }
 
     
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("VyloEdge")
-                        if (isListening) {
-                            Text(
-                                "🎤 Listening...",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                        if (isTrackingActivity && chatViewModel.currentActivity.collectAsState().value != null) {
-                            Text(
-                                "🏃 ${chatViewModel.currentActivity.collectAsState().value}",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            )
-        },
-        bottomBar = {
-            Column {
-                if (isLoading) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-                // Camera preview overlay (when permission granted)
-                if (cameraPermissionGranted) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp)
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                PreviewView(ctx).apply {
-                                    // Start camera with this preview
-                                    if (!isCameraActive) {
-                                        visionViewModel.startCamera(lifecycleOwner, this)
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp)
-                        )
-                        
-                        // Overlay text
-                        if (isCameraActive) {
-                            Text(
-                                "📷 Detecting...",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(12.dp)
-                            )
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Top App Bar
+        TopAppBar(
+            title = {
+                Text("VyloEdge")
+            },
+            actions = {
+                // Camera button
+                IconButton(
+                    onClick = {
+                        if (!cameraPermissionGranted) {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        } else if (!showCameraPreview) {
+                            showCameraPreview = true
+                        } else {
+                            showCameraPreview = false
+                            visionViewModel.stopCamera()
+                            // Clear like Activity does
+                            chatViewModel.clearVisionContext()
                         }
                     }
-                }
-                
-
-                
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ChatInputField(
-                        onSendMessage = { text ->
-                            chatViewModel.sendMessage(text)
-                        },
-                        enabled = !isLoading,
-                        modifier = Modifier.weight(1f)
-                    )
-                    
-                    // Camera toggle button (PRODUCTION - Real detection)
-                    FloatingActionButton(
-                        onClick = {
-                            if (!cameraPermissionGranted) {
-                                // Request camera permission
-                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                            } else if (!isCameraActive) {
-                                // Permission already granted, ask to start camera again
-                                // This triggers the AndroidView creation which calls startCamera
-                                cameraPermissionGranted = true
-                            } else {
-                                // Stop camera
-                                visionViewModel.stopCamera()
-                                cameraPermissionGranted = false
-                            }
-                        },
-                        containerColor = if (isCameraActive)
+                    Icon(
+                        imageVector = Icons.Filled.Camera,
+                        contentDescription = if (showCameraPreview) "Stop camera" else "Start camera",
+                        tint = if (showCameraPreview)
                             MaterialTheme.colorScheme.tertiary
                         else
-                            MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Camera,
-                            contentDescription = if (isCameraActive) "Stop camera" else "Start camera"
-                        )
-                    }
-                    // Activity tracking button
-                    FloatingActionButton(
-                        onClick = {
-                            if (isTrackingActivity) {
-                                chatViewModel.stopActivityTracking()
-                            } else {
-                                chatViewModel.startActivityTracking()
-                            }
-                        },
-                        containerColor = if (isTrackingActivity)
-                            MaterialTheme.colorScheme.tertiary
-                        else
-                            MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isTrackingActivity) Icons.Filled.Stop else Icons.Filled.DirectionsRun,
-                            contentDescription = if (isTrackingActivity) "Stop activity tracking" else "Start activity tracking"
-                        )
-                    }
-                }
-            }
-        },
-        floatingActionButton = {
-            Column(horizontalAlignment = Alignment.End) {
-                AssistChip(
-                    onClick = { /* No action */ },
-                    label = { Text(if (isLlmReady) "Ready" else "Offline") },
-                    colors = androidx.compose.material3.AssistChipDefaults.assistChipColors(
-                        containerColor = if (isLlmReady)
-                            MaterialTheme.colorScheme.primary
-                        else
-                            MaterialTheme.colorScheme.error,
-                        labelColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                
-                // Show detected objects if camera active
-                if (isCameraActive && detectedObjects.isNotEmpty()) {
-                    Text(
-                        modifier = Modifier.padding(bottom = 8.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        text = "👁 ${detectedObjects.take(3).joinToString(", ")}"
+                            MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
                 
-                FloatingActionButton(
+                // Voice button
+                IconButton(
                     onClick = {
                         if (isListening) {
                             chatViewModel.stopListening()
+                            chatViewModel.clearAudioContext()
                         } else {
                             if (chatViewModel.hasAudioPermission()) {
                                 chatViewModel.startListening()
@@ -283,35 +183,142 @@ fun ChatScreen(
                                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         }
-                    },
-                    containerColor = if (isListening)
-                        MaterialTheme.colorScheme.error
-                    else
-                        MaterialTheme.colorScheme.primary
+                    }
                 ) {
                     Icon(
                         imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
-                        contentDescription = if (isListening) "Stop listening" else "Start listening"
+                        contentDescription = if (isListening) "Stop listening" else "Start listening",
+                        tint = if (isListening)
+                            MaterialTheme.colorScheme.error
+                        else
+                            MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
-            }
-        },
-        modifier = modifier
-    ) { paddingValues ->
+                
+                // Activity tracking button
+                IconButton(
+                    onClick = {
+                        if (isTrackingActivity) {
+                            chatViewModel.stopActivityTracking()
+                        } else {
+                            chatViewModel.startActivityTracking()
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (isTrackingActivity) Icons.Filled.Stop else Icons.Filled.DirectionsRun,
+                        contentDescription = if (isTrackingActivity) "Stop activity tracking" else "Start activity tracking",
+                        tint = if (isTrackingActivity) 
+                            MaterialTheme.colorScheme.error 
+                        else 
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        )
+        
+        // Context Status Bar
+        ContextStatusBar(
+            currentActivity = currentActivity,
+            detectedObjects = currentVisionContext, // Use ContextManager state
+            currentAudio = currentAudio
+        )
+        
+        // Messages list (fills remaining space, scrollable)
         LazyColumn(
             state = listState,
+            reverseLayout = false,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                bottom = 8.dp,
+                top = 8.dp,
+                start = 8.dp,
+                end = 8.dp
+            ),
             modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .imePadding()  // Fix keyboard scroll issue
+                .weight(1f)
+                .fillMaxWidth()
         ) {
             items(
                 items = messages
-                // REMOVED key: When streaming updates message.content, same ID causes Compose
-                // to replace item instead of updating it, showing only last word
             ) { message ->
                 MessageBubble(message = message)
             }
         }
+        
+        // Loading indicator
+        if (isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+        }
+        
+        // Camera preview (collapsible)  
+        if (cameraPermissionGranted && showCameraPreview) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(200.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                // Camera preview fills the box
+                AndroidView(
+                    factory = { ctx ->
+                        PreviewView(ctx).apply {
+                            visionViewModel.startCamera(lifecycleOwner, this)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                
+                // Close button - TOP RIGHT with high zIndex to be above AndroidView
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .zIndex(10f)  // Ensure above AndroidView
+                        .size(40.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    IconButton(
+                        onClick = {
+                            showCameraPreview = false
+                            visionViewModel.stopCamera()
+                            chatViewModel.clearVisionContext()
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close camera",
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+        }
+        
+        // Input field (already has Row + Send button built-in)
+        ChatInputField(
+            onSendMessage = { text ->
+                chatViewModel.sendMessage(text)
+            },
+            enabled = !isLoading,
+            modifier = Modifier
+                .navigationBarsPadding()
+                .imePadding()
+        )
     }
 }
