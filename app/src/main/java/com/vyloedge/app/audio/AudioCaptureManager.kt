@@ -61,14 +61,21 @@ class AudioCaptureManager(private val context: Context) {
             return false
         }
         
-        // Check if already initialized
-        if (audioRecord != null && audioRecord?.state == AudioRecord.STATE_INITIALIZED) {
-            Log.i(TAG, "AudioRecord already initialized")
-            return true
+        // Always release and recreate for clean state
+        // This fixes the issue where AudioRecord stops working after stop/restart
+        if (audioRecord != null) {
+            Log.i(TAG, "Releasing existing AudioRecord for fresh start")
+            try {
+                if (isRecording) {
+                    audioRecord?.stop()
+                    isRecording = false
+                }
+                audioRecord?.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error releasing old AudioRecord: ${e.message}")
+            }
+            audioRecord = null
         }
-        
-        // Release existing if any (just in case)
-        release()
         
         try {
             audioRecord = AudioRecord(
@@ -155,7 +162,7 @@ class AudioCaptureManager(private val context: Context) {
     }
     
     /**
-     * Stop recording and release resources
+     * Stop recording - releases AudioRecord for clean restart
      */
     fun stop() {
         try {
@@ -164,7 +171,11 @@ class AudioCaptureManager(private val context: Context) {
                 isRecording = false
                 Log.i(TAG, "Stopped recording")
             }
+            // Release AudioRecord so next initialize() creates fresh instance
+            audioRecord?.release()
+            audioRecord = null
             _captureState.value = CaptureState.STOPPED
+            Log.i(TAG, "AudioRecord released for clean restart")
         } catch (e: Exception) {
             Log.e(TAG, "Error stopping recording", e)
         }

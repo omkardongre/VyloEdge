@@ -74,6 +74,9 @@ class CameraManager(
                 // Unbind all use cases before rebinding
                 cameraProvider?.unbindAll()
                 
+                // Resume detection before binding
+                detectionService.resumeDetection()
+                
                 // Bind use cases to camera
                 Log.d(TAG, "Binding use cases to lifecycle")
                 cameraProvider?.bindToLifecycle(
@@ -115,9 +118,13 @@ class CameraManager(
      * Stop camera and release resources
      */
     fun stopCamera() {
+        // FIRST: Stop detection callbacks to prevent stale results
+        detectionService.stopDetection()
+        
+        // THEN: Unbind camera
         cameraProvider?.unbindAll()
         imageAnalysis?.clearAnalyzer()
-        Log.d(TAG, "Camera stopped")
+        Log.d(TAG, "Camera stopped - detection callbacks suppressed")
     }
     
     /**
