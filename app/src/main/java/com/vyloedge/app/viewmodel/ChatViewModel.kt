@@ -17,6 +17,10 @@ import com.vyloedge.app.sensors.ActivityRecognitionService
 import com.vyloedge.app.speech.VoskSpeechService
 import com.vyloedge.app.speech.VoskRecognitionState
 import com.vyloedge.app.rag.RAGRetriever
+import com.vyloedge.app.functions.FunctionCallParser
+import com.vyloedge.app.functions.FunctionExecutor
+import com.vyloedge.app.functions.FunctionResult
+import com.vyloedge.app.functions.LLMResponse
 import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +28,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -85,6 +91,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val ragRetriever = RAGRetriever(application)
     val ragProcessingState = ragRetriever.processingState
     val isRagInitialized = ragRetriever.isInitialized
+    
+    // Function calling system
+    private val functionCallParser = FunctionCallParser()
+    private val functionExecutor = FunctionExecutor(application)
+    
+    // Generation cancellation and tracking
+    private var currentGenerationJob: kotlinx.coroutines.Job? = null
+    @Volatile
+    private var currentGenerationId: Long = 0  // Unique ID for each generation
     
     // Expose current activity for UI
     val currentActivity: StateFlow<String?> = contextManager.currentContext
@@ -348,37 +363,107 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         
+        // Cancel any existing generation
+        currentGenerationJob?.cancel()
+        
         // Generate response with LLM
-        viewModelScope.launch {
-            try {
-                _isLoading.value = true
+        currentGenerationJob = viewModelScope.launch {
+            generateResponseWithRetry(trimmedText)
+        }
+    }
+    
+    /**
+     * Cancel ongoing generation immediately
+     * Removes partial response and ensures next message starts fresh
+     */
+    fun cancelGeneration() {
+        Log.d(TAG, "Cancel generation requested, generationId=$currentGenerationId")
+        
+        // Increment generation ID to invalidate any pending callbacks from old generation
+        currentGenerationId++
+        
+        // Cancel at service level first (stops token generation and marks for session reset)
+        gemmaService.cancelGeneration()
+        
+        // Cancel the coroutine job
+        currentGenerationJob?.cancel()
+        currentGenerationJob = null
+        
+        _isLoading.value = false
+        
+        // Remove the last assistant message (partial response) - keep user messages
+        _messages.update { messages ->
+            if (messages.isNotEmpty() && !messages.last().isUser) {
+                // Remove the last assistant message (the partial/cancelled one)
+                messages.dropLast(1)
+            } else {
+                messages
+            }
+        }
+        
+        Log.d(TAG, "Generation cancelled - partial response removed, generationId now=$currentGenerationId")
+    }
+    
+    /**
+     * Generate response with automatic retry on empty response
+     */
+    private suspend fun generateResponseWithRetry(userMessage: String, retryCount: Int = 0) {
+        val maxRetries = 1
+        var messageIndex = -1
+        
+        // Capture generation ID at start - if it changes, this generation is cancelled
+        val myGenerationId = ++currentGenerationId
+        Log.d(TAG, "Starting generation $myGenerationId for: $userMessage")
+        
+        try {
+            _isLoading.value = true
+            
+            // Check if this looks like a function call request
+            val isFunctionIntent = functionCallParser.isFunctionCallIntent(userMessage)
+            
+            // Build prompt with function calling instruction if needed
+            val prompt = if (isFunctionIntent) {
+                buildFunctionCallingPrompt(userMessage)
+            } else {
+                buildPrompt(userMessage)
+            }
+            
+            // Create assistant message for streaming
+            // For function calls, show "Processing..." instead of empty
+            val assistantMessage = Message(
+                content = if (isFunctionIntent) "⏳ Processing..." else "",
+                isUser = false
+            )
+            
+            // Add to messages and get its index
+            _messages.update { it + assistantMessage }
+            messageIndex = _messages.value.size - 1
+            
+            // Variable to accumulate the full response
+            var fullResponse = ""
+            
+            // Generate response with streaming
+            gemmaService.generateResponseStreaming(prompt) { partialResponse ->
+                // CRITICAL: Check if this generation is still valid
+                // If generation ID changed, this callback is from a cancelled generation
+                if (myGenerationId != currentGenerationId) {
+                    Log.d(TAG, "Ignoring callback from cancelled generation $myGenerationId (current=$currentGenerationId)")
+                    return@generateResponseStreaming
+                }
                 
-                // Build prompt (simple for now, will enhance in Phase 3)
-                val prompt = buildPrompt(trimmedText)
+                // Accumulate the response
+                fullResponse += partialResponse
                 
-                // Create empty assistant message for streaming
-                val assistantMessage = Message(
-                    content = "",
-                    isUser = false
-                )
-                
-                // Add to messages and get its index
-                _messages.update { it + assistantMessage }
-                val messageIndex = _messages.value.size - 1
-                
-                // Variable to accumulate the full response
-                var fullResponse = ""
-                
-                // Generate response with streaming
-                gemmaService.generateResponseStreaming(prompt) { partialResponse ->
-                    // Accumulate the response
-                    fullResponse += partialResponse
-                    
-                    // Update the message at the specific index
+                // Only show streaming for non-function calls
+                // For function calls, we'll show the result after execution
+                if (!isFunctionIntent) {
                     viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                        // Double-check generation ID on main thread
+                        if (myGenerationId != currentGenerationId) return@launch
+                        
                         _messages.update { messages ->
                             messages.toMutableList().apply {
-                                if (size > messageIndex) {
+                                if (size > messageIndex && messageIndex >= 0) {
                                     this[messageIndex] = this[messageIndex].copy(
                                         content = fullResponse
                                     )
@@ -387,24 +472,182 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+            }
+            
+            Log.d(TAG, "Response generated, length: ${fullResponse.length}, retry: $retryCount, genId: $myGenerationId")
+            
+            // Check if this generation was cancelled while streaming
+            if (myGenerationId != currentGenerationId) {
+                Log.d(TAG, "Generation $myGenerationId was cancelled, ignoring result")
+                return
+            }
+            
+            // Clean up any accidental JSON in non-function responses
+            if (!isFunctionIntent && fullResponse.contains("\"function\"")) {
+                Log.w(TAG, "JSON detected in non-function response, cleaning up")
+                val cleanedResponse = cleanJsonFromResponse(fullResponse)
+                if (cleanedResponse.isNotBlank()) {
+                    withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        _messages.update { messages ->
+                            messages.toMutableList().apply {
+                                if (size > messageIndex && messageIndex >= 0) {
+                                    this[messageIndex] = this[messageIndex].copy(content = cleanedResponse)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // Handle empty response - retry automatically
+            if (fullResponse.isBlank()) {
+                Log.w(TAG, "Empty response received (retry $retryCount)")
                 
-                Log.d(TAG, "Response generated successfully")
+                // Remove empty message
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    _messages.update { messages ->
+                        messages.toMutableList().apply {
+                            if (messageIndex >= 0 && size > messageIndex) {
+                                removeAt(messageIndex)
+                            }
+                        }
+                    }
+                }
                 
-            } catch (e: Exception) {
-                Log.e(TAG, "Error generating response: ${e.message}", e)
-                addMessage(
-                    content = "❌ Error: ${e.message}",
-                    isUser = false,
-                    type = MessageType.SYSTEM
-                )
-            } finally {
-                _isLoading.value = false
+                // Retry if we haven't exceeded max retries
+                if (retryCount < maxRetries) {
+                    Log.d(TAG, "Retrying generation...")
+                    // Small delay before retry
+                    delay(100)
+                    generateResponseWithRetry(userMessage, retryCount + 1)
+                    return
+                } else {
+                    // Show error message after max retries
+                    addMessage(
+                        content = "I couldn't generate a response. Please try again.",
+                        isUser = false,
+                        type = MessageType.SYSTEM
+                    )
+                }
+                return
+            }
+            
+            // Check if response contains a function call
+            if (isFunctionIntent) {
+                handlePotentialFunctionCall(fullResponse, messageIndex)
+            }
+            
+        } catch (e: Exception) {
+            Log.e(TAG, "Error generating response: ${e.message}", e)
+            // Remove empty message on error
+            if (messageIndex >= 0) {
+                withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    _messages.update { messages ->
+                        messages.toMutableList().apply {
+                            if (size > messageIndex && this[messageIndex].content.isBlank()) {
+                                removeAt(messageIndex)
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // Retry on error if we haven't exceeded max retries
+            if (retryCount < maxRetries) {
+                Log.d(TAG, "Retrying after error...")
+                kotlinx.coroutines.delay(100)
+                generateResponseWithRetry(userMessage, retryCount + 1)
+            }
+        } finally {
+            _isLoading.value = false
+        }
+    }
+    
+    /**
+     * Build prompt with function calling instructions
+     */
+    private suspend fun buildFunctionCallingPrompt(userMessage: String): String {
+        val basePrompt = buildPrompt(userMessage)
+        return """
+${functionCallParser.buildFunctionCallingInstruction()}
+
+User request: $userMessage
+
+$basePrompt
+""".trimIndent()
+    }
+    
+    /**
+     * Handle potential function call in LLM response
+     */
+    private fun handlePotentialFunctionCall(response: String, messageIndex: Int) {
+        val parsed = functionCallParser.parse(response)
+        
+        when (parsed) {
+            is LLMResponse.FunctionCallResponse -> {
+                Log.d(TAG, "Executing function: ${parsed.functionCall.functionName}")
+                val result = functionExecutor.execute(parsed.functionCall)
+                
+                // Build clean user-friendly message (hide JSON)
+                val resultMessage = when (result) {
+                    is FunctionResult.Success -> "✅ ${result.message}"
+                    is FunctionResult.Error -> "❌ ${result.message}"
+                    is FunctionResult.PermissionRequired -> "⚠️ Permission required: ${result.message}"
+                    is FunctionResult.Confirmation -> "🔄 ${result.message}"
+                }
+                
+                viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                    _messages.update { messages ->
+                        messages.toMutableList().apply {
+                            if (size > messageIndex) {
+                                // Replace JSON with clean result message
+                                this[messageIndex] = this[messageIndex].copy(
+                                    content = resultMessage
+                                )
+                            }
+                        }
+                    }
+                }
+                
+                // Reset session after function call to clear function-calling context
+                // This prevents the LLM from outputting JSON for subsequent normal messages
+                viewModelScope.launch {
+                    try {
+                        gemmaService.resetSession()
+                        Log.d(TAG, "Session reset after function call")
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to reset session: ${e.message}")
+                    }
+                }
+            }
+            is LLMResponse.TextResponse -> {
+                // Normal text response, no action needed
+                Log.d(TAG, "Text response, no function call detected")
+            }
+            is LLMResponse.Error -> {
+                Log.e(TAG, "Function call parse error: ${parsed.message}")
             }
         }
     }
     
     /**
+     * Clean JSON from response that was accidentally generated for non-function messages
+     */
+    private fun cleanJsonFromResponse(response: String): String {
+        // Try to extract any text before or after the JSON
+        val beforeJson = response.substringBefore("{").trim()
+        val afterJson = response.substringAfterLast("}").trim()
+        
+        return when {
+            beforeJson.isNotBlank() -> beforeJson
+            afterJson.isNotBlank() -> afterJson
+            else -> "Hello! How can I help you?" // Fallback for pure JSON responses
+        }
+    }
+    
+    /**
      * Build prompt with context (audio, vision, activity, RAG)
+     * ALWAYS includes available context for multimodal awareness
      */
     private suspend fun buildPrompt(userMessage: String): String {
         // Update time context
@@ -412,6 +655,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         
         // Get current aggregated context
         val context = contextManager.getCurrentContext()
+        
+        // Log context for debugging
+        Log.d(TAG, "Building prompt with context: " +
+            "activity=${context.currentActivity}, " +
+            "sounds=${context.recentSounds}, " +
+            "objects=${context.visibleObjects}, " +
+            "acoustic=${context.acousticScene}, " +
+            "time=${context.timeOfDay}")
         
         // Detect if this is a "point and ask" query
         val isPointingQuery = _isVisionActive.value && 
@@ -423,21 +674,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             ragRetriever.buildAugmentedPrompt(userMessage, topK = 3)
         } else null
         
-        return when {
+        val prompt = when {
             isPointingQuery -> {
+                Log.d(TAG, "Using point-and-ask prompt")
                 promptBuilder.buildPointAndAskPrompt(userMessage, context.visibleObjects)
             }
             ragResult != null && ragResult.contexts.isNotEmpty() -> {
-                // Use RAG-augmented prompt with sensor context
+                Log.d(TAG, "Using RAG prompt with context")
                 buildRAGPromptWithContext(ragResult, context)
             }
             hasContext(context) -> {
+                Log.d(TAG, "Using contextual prompt")
                 promptBuilder.buildContextualPrompt(userMessage, context)
             }
             else -> {
+                Log.d(TAG, "Using simple prompt (no context available)")
                 promptBuilder.buildSimplePrompt(userMessage)
             }
         }
+        
+        Log.d(TAG, "Final prompt length: ${prompt.length}")
+        return prompt
     }
     
     /**
@@ -460,24 +717,33 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
     
     private fun hasContext(context: com.vyloedge.app.context.UserContext): Boolean {
-        return context.currentActivity != null ||
-               context.recentSounds.isNotEmpty() ||
-               context.visibleObjects.isNotEmpty() ||
-               context.timeOfDay.isNotEmpty()
+        val hasActivity = context.currentActivity != null && context.currentActivity!!.isNotBlank()
+        val hasSounds = context.recentSounds.isNotEmpty() && context.recentSounds.any { it.isNotBlank() }
+        val hasObjects = context.visibleObjects.isNotEmpty() && context.visibleObjects.any { it.isNotBlank() }
+        val hasAcoustic = context.acousticScene != null && context.acousticScene!!.isNotBlank()
+        val hasTime = context.timeOfDay.isNotEmpty()
+        
+        val result = hasActivity || hasSounds || hasObjects || hasAcoustic || hasTime
+        Log.d(TAG, "hasContext: activity=$hasActivity, sounds=$hasSounds, objects=$hasObjects, acoustic=$hasAcoustic, time=$hasTime -> $result")
+        return result
     }
     
     /**
      * Update detected objects from vision pipeline
      */
     fun updateDetectedObjects(objects: List<String>) {
-        _detectedObjects.value = objects
-        contextManager.updateVisibleObjects(objects)
+        if (objects != _detectedObjects.value) {
+            Log.d(TAG, "Updating detected objects: $objects")
+            _detectedObjects.value = objects
+            contextManager.updateVisibleObjects(objects)
+        }
     }
     
     /**
      * Toggle vision detection
      */
     fun setVisionActive(active: Boolean) {
+        Log.d(TAG, "Vision active set to: $active")
         _isVisionActive.value = active
     }
     
@@ -680,17 +946,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             Log.i(TAG, "Resuming audio classification after cancel")
             startListening()
             wasAudioListening = false
-        }
-    }
-    
-    /**
-     * Cancel ongoing LLM generation
-     */
-    fun cancelGeneration() {
-        if (gemmaService.isCurrentlyGenerating()) {
-            gemmaService.cancelGeneration()
-            _isLoading.value = false
-            Log.d(TAG, "LLM generation cancelled")
         }
     }
     

@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -145,6 +149,7 @@ fun ChatScreen(
         cameraPermissionGranted = isGranted
         if (isGranted) {
             showCameraPreview = true
+            chatViewModel.setVisionActive(true)  // Tell ChatViewModel camera is active
         }
     }
 
@@ -167,6 +172,7 @@ fun ChatScreen(
                             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                         } else if (!showCameraPreview) {
                             showCameraPreview = true
+                            chatViewModel.setVisionActive(true)  // Tell ChatViewModel camera is active
                         } else {
                             showCameraPreview = false
                             visionViewModel.stopCamera()
@@ -276,15 +282,30 @@ fun ChatScreen(
             }
         }
         
-        // Loading indicator
+        // Loading indicator with cancel button
         if (isLoading) {
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(8.dp),
-                contentAlignment = Alignment.Center
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                CircularProgressIndicator()
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Generating...",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                TextButton(
+                    onClick = { chatViewModel.cancelGeneration() }
+                ) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.error)
+                }
             }
         }
         

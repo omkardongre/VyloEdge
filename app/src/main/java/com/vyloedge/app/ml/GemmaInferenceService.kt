@@ -20,7 +20,12 @@ class GemmaInferenceService(private val context: Context) {
     private var currentModel: GemmaModel? = null
     @Volatile
     private var isGenerating = false
+    @Volatile
+    private var isCancelled = false
+    @Volatile
+    private var wasCancelledMidGeneration = false  // Track if last generation was cancelled
     private var sessionTurnCount = 0
+    private var currentFuture: com.google.common.util.concurrent.ListenableFuture<String>? = null
     
     companion object {
         private const val TAG = "GemmaInferenceService"
@@ -145,8 +150,17 @@ class GemmaInferenceService(private val context: Context) {
         }
         
         isGenerating = true
+        isCancelled = false
         
         try {
+            // CRITICAL: If previous generation was cancelled, we MUST reset session
+            // because the session still has the incomplete query in its context
+            if (wasCancelledMidGeneration) {
+                Log.d(TAG, "Previous generation was cancelled, resetting session for clean start")
+                createSession()
+                wasCancelledMidGeneration = false
+            }
+            
             // Reset session proactively if approaching context limit
             if (sessionTurnCount >= MAX_TURNS_PER_SESSION) {
                 Log.d(TAG, "Proactive session reset after $sessionTurnCount turns")
@@ -158,6 +172,7 @@ class GemmaInferenceService(private val context: Context) {
             
         } finally {
             isGenerating = false
+            currentFuture = null
         }
     }
     
@@ -171,23 +186,49 @@ class GemmaInferenceService(private val context: Context) {
     ): String {
         val session = llmSession ?: throw IllegalStateException("Session not created")
         
+        // Check if already cancelled
+        if (isCancelled) {
+            Log.d(TAG, "Generation cancelled before start")
+            return ""
+        }
+        
         return try {
             // Add query chunk
             session.addQueryChunk(prompt)
             sessionTurnCount++
             
-            // Generate response with async callback
+            // Generate response with async callback that checks cancellation
             val futureResult = session.generateResponseAsync { partialResult, done ->
-                onPartialResult(partialResult)
+                if (!isCancelled) {
+                    onPartialResult(partialResult)
+                }
             }
+            
+            // Store future for cancellation
+            currentFuture = futureResult
             
             // Wait for completion and get final result
             val response = futureResult.get()
             
+            // Check if cancelled during generation
+            if (isCancelled) {
+                Log.d(TAG, "Generation was cancelled")
+                return ""
+            }
+            
             Log.d(TAG, "Streaming complete (${response.length} chars), turn $sessionTurnCount")
             response
             
+        } catch (e: java.util.concurrent.CancellationException) {
+            Log.d(TAG, "Generation cancelled via future")
+            ""
         } catch (e: Exception) {
+            // If cancelled, don't treat as error
+            if (isCancelled) {
+                Log.d(TAG, "Generation cancelled during error handling")
+                return ""
+            }
+            
             val errorMsg = e.message ?: ""
             
             // Check if this is a context overflow error (addQueryChunk failed)
@@ -235,11 +276,16 @@ class GemmaInferenceService(private val context: Context) {
 
     /**
      * Reset the current session (clears conversation history)
+     * Safe to call - will not reset if currently generating
      */
     fun resetSession() {
-        if (isInitialized) {
-            createSession()
-            Log.d(TAG, "Session reset")
+        if (isInitialized && !isGenerating) {
+            try {
+                createSession()
+                Log.d(TAG, "Session reset")
+            } catch (e: Exception) {
+                Log.e(TAG, "Error resetting session: ${e.message}")
+            }
         }
     }
 
@@ -254,18 +300,30 @@ class GemmaInferenceService(private val context: Context) {
     fun isCurrentlyGenerating(): Boolean = isGenerating
     
     /**
-     * Cancel current generation by resetting session
+     * Cancel current generation immediately
+     * Sets flag so next generation knows to reset session
      */
     fun cancelGeneration() {
+        Log.d(TAG, "Cancel requested, isGenerating=$isGenerating")
+        isCancelled = true
+        
+        // Mark that we cancelled mid-generation - next generation MUST reset session
         if (isGenerating) {
-            Log.d(TAG, "Cancelling generation")
-            isGenerating = false
+            wasCancelledMidGeneration = true
+            Log.d(TAG, "Marked for session reset on next generation")
+        }
+        
+        // Cancel the future if it exists
+        currentFuture?.let { future ->
             try {
-                createSession()
+                future.cancel(true)
+                Log.d(TAG, "Future cancelled")
             } catch (e: Exception) {
-                Log.e(TAG, "Error cancelling: ${e.message}")
+                Log.e(TAG, "Error cancelling future: ${e.message}")
             }
         }
+        currentFuture = null
+        isGenerating = false
     }
 
     /**
