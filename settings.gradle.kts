@@ -9,6 +9,8 @@ pluginManagement {
         }
         mavenCentral()
         gradlePluginPortal()
+        // ObjectBox Gradle plugin repository
+        maven { url = uri("https://objectbox.io/objectbox-gradle-plugin") }
     }
 }
 dependencyResolutionManagement {

@@ -24,6 +24,13 @@ self-docs/
 *.bin
 app/src/main/assets/models/
 
+# RAG embedding model files (download separately)
+app/src/main/assets/all-MiniLM-L6-V2.onnx
+app/src/main/assets/tokenizer.json
+
+# Sentence embeddings AAR (download from reference)
+app/libs/sentence_embeddings.aar
+
 # Vosk speech model (large, download separately)
 app/src/main/assets/model-en-us/
 

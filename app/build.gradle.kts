@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    id("io.objectbox") // Vector database with HNSW indexing
 }
 
 android {
@@ -62,6 +63,16 @@ android {
     kotlinOptions {
         jvmTarget = "11"
     }
+    
+    packaging {
+        resources {
+            excludes += "META-INF/DEPENDENCIES"
+            excludes += "META-INF/LICENSE"
+            excludes += "META-INF/LICENSE.txt"
+            excludes += "META-INF/NOTICE"
+            excludes += "META-INF/NOTICE.txt"
+        }
+    }
 }
 
 dependencies {
@@ -99,6 +110,18 @@ dependencies {
     
     // Vosk Offline Speech Recognition
     implementation("com.alphacephei:vosk-android:0.3.47")
+    
+    // RAG System Dependencies
+    // Sentence Embeddings (MiniLM-L6-v2 via ONNX) - local AAR
+    implementation(files("libs/sentence_embeddings.aar"))
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.17.0")
+    
+    // PDF parsing
+    implementation("com.itextpdf:itextpdf:5.5.13.3")
+    
+    // DOCX parsing (Apache POI)
+    implementation("org.apache.poi:poi:5.2.3")
+    implementation("org.apache.poi:poi-ooxml:5.2.3")
     
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
