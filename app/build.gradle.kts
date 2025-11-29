@@ -97,6 +97,9 @@ dependencies {
     // OkHttp for model download
     implementation("com.squareup.okhttp3:okhttp:4.9.3")
     
+    // Vosk Offline Speech Recognition
+    implementation("com.alphacephei:vosk-android:0.3.47")
+    
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
