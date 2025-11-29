@@ -162,6 +162,54 @@ class AudioCaptureManager(private val context: Context) {
     }
     
     /**
+     * Start recording (public method for external control)
+     */
+    fun startRecording(): Boolean {
+        if (audioRecord == null || audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+            Log.e(TAG, "AudioRecord not initialized, cannot start recording")
+            return false
+        }
+        
+        if (!isRecording) {
+            try {
+                audioRecord?.startRecording()
+                isRecording = true
+                _captureState.value = CaptureState.RECORDING
+                Log.i(TAG, "Started recording")
+                return true
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start recording", e)
+                return false
+            }
+        }
+        return true // Already recording
+    }
+    
+    /**
+     * Stop recording without releasing resources
+     */
+    fun stopRecording() {
+        try {
+            if (isRecording) {
+                audioRecord?.stop()
+                isRecording = false
+                _captureState.value = CaptureState.STOPPED
+                Log.i(TAG, "Stopped recording (resources retained)")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping recording", e)
+        }
+    }
+    
+    /**
+     * Capture specific number of audio samples
+     * Alias for captureBuffer for clarity
+     */
+    suspend fun captureAudioSamples(sampleCount: Int): FloatArray? {
+        return captureBuffer(sampleCount)
+    }
+    
+    /**
      * Stop recording - releases AudioRecord for clean restart
      */
     fun stop() {
