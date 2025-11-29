@@ -10,6 +10,11 @@
     
     <!-- Audio permission for voice commands (future) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    
+    <!-- Function calling permissions -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <uses-permission android:name="android.permission.FLASHLIGHT" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
 
     <application
         android:name=".VyloEdgeApplication"
