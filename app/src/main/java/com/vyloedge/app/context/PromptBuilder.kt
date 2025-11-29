@@ -28,8 +28,9 @@ class PromptBuilder {
     
     /**
      * Build context section from UserContext
+     * Public for RAG integration
      */
-    private fun buildContextSection(context: UserContext): String {
+    fun buildContextSection(context: UserContext): String {
         val parts = mutableListOf<String>()
         
         // Activity

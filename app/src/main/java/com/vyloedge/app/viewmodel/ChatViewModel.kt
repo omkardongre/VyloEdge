@@ -16,6 +16,8 @@ import com.vyloedge.app.ml.GemmaModel
 import com.vyloedge.app.sensors.ActivityRecognitionService
 import com.vyloedge.app.speech.VoskSpeechService
 import com.vyloedge.app.speech.VoskRecognitionState
+import com.vyloedge.app.rag.RAGRetriever
+import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -79,6 +81,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val contextManager = ContextManager(application)
     private val promptBuilder = PromptBuilder()
     
+    // RAG system
+    val ragRetriever = RAGRetriever(application)
+    val ragProcessingState = ragRetriever.processingState
+    val isRagInitialized = ragRetriever.isInitialized
+    
     // Expose current activity for UI
     val currentActivity: StateFlow<String?> = contextManager.currentContext
         .map { it.currentActivity }
@@ -111,8 +118,46 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // Start acoustic scene detection
         initializeAcousticSceneService()
         
+        // Initialize RAG system
+        initializeRAG()
+        
         // Check if LLM model is available
         initializeLlm()
+    }
+    
+    /**
+     * Initialize RAG system
+     */
+    private fun initializeRAG() {
+        viewModelScope.launch {
+            if (ragRetriever.areModelFilesAvailable()) {
+                val success = ragRetriever.initialize()
+                if (success) {
+                    Log.i(TAG, "📚 RAG system initialized")
+                } else {
+                    Log.w(TAG, "📚 RAG initialization failed")
+                }
+            } else {
+                Log.w(TAG, "📚 RAG model files not available")
+            }
+        }
+    }
+    
+    /**
+     * Add document to RAG system
+     */
+    fun addDocument(uri: Uri) {
+        viewModelScope.launch {
+            val result = ragRetriever.addDocument(uri)
+            when (result) {
+                is RAGRetriever.AddDocumentResult.Success -> {
+                    Log.i(TAG, "📚 Document added: ${result.fileName}")
+                }
+                is RAGRetriever.AddDocumentResult.Error -> {
+                    Log.e(TAG, "📚 Failed to add document: ${result.message}")
+                }
+            }
+        }
     }
     
     /**
@@ -359,9 +404,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
     
     /**
-     * Build prompt with context (audio, vision, activity)
+     * Build prompt with context (audio, vision, activity, RAG)
      */
-    private fun buildPrompt(userMessage: String): String {
+    private suspend fun buildPrompt(userMessage: String): String {
         // Update time context
         contextManager.updateTimeOfDay()
         
@@ -373,12 +418,44 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             promptBuilder.isPointingQuestion(userMessage) &&
             context.visibleObjects.isNotEmpty()
         
-        return if (isPointingQuery) {
-            promptBuilder.buildPointAndAskPrompt(userMessage, context.visibleObjects)
-        } else if (hasContext(context)) {
-            promptBuilder.buildContextualPrompt(userMessage, context)
-        } else {
-            promptBuilder.buildSimplePrompt(userMessage)
+        // Check for RAG context if documents are indexed
+        val ragResult = if (ragRetriever.getStats().chunkCount > 0) {
+            ragRetriever.buildAugmentedPrompt(userMessage, topK = 3)
+        } else null
+        
+        return when {
+            isPointingQuery -> {
+                promptBuilder.buildPointAndAskPrompt(userMessage, context.visibleObjects)
+            }
+            ragResult != null && ragResult.contexts.isNotEmpty() -> {
+                // Use RAG-augmented prompt with sensor context
+                buildRAGPromptWithContext(ragResult, context)
+            }
+            hasContext(context) -> {
+                promptBuilder.buildContextualPrompt(userMessage, context)
+            }
+            else -> {
+                promptBuilder.buildSimplePrompt(userMessage)
+            }
+        }
+    }
+    
+    /**
+     * Build RAG prompt with sensor context
+     */
+    private fun buildRAGPromptWithContext(
+        ragResult: com.vyloedge.app.rag.RAGResult,
+        context: com.vyloedge.app.context.UserContext
+    ): String {
+        val contextSection = promptBuilder.buildContextSection(context)
+        
+        return buildString {
+            if (contextSection.isNotEmpty()) {
+                appendLine("Current situation:")
+                appendLine(contextSection)
+                appendLine()
+            }
+            append(ragResult.augmentedPrompt)
         }
     }
     
