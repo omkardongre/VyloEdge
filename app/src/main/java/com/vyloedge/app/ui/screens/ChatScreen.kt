@@ -84,6 +84,13 @@ fun ChatScreen(
     // Get current vision for context bar (Single Source of Truth)
     val currentVisionContext by chatViewModel.currentVisionContext.collectAsState()
     
+    // Get current acoustic scene for context bar
+    val currentAcousticScene by chatViewModel.currentAcousticScene.collectAsState()
+    
+    // Speech recognition states
+    val isSpeechRecognizing by chatViewModel.isSpeechRecognizing.collectAsState()
+    val speechPartialResult by chatViewModel.speechPartialResult.collectAsState()
+    
     // Track camera permission state
     var cameraPermissionGranted by remember { mutableStateOf(false) }
     // Track if user wants camera preview visible
@@ -118,6 +125,11 @@ fun ChatScreen(
     // Initialize vision services once
     LaunchedEffect(Unit) {
         visionViewModel.initializeVision()
+    }
+    
+    // Initialize Vosk speech model at startup
+    LaunchedEffect(Unit) {
+        chatViewModel.initializeVoskModel()
     }
     
     // REMOVED AUTO-SCROLL - was hiding messages when typing
@@ -225,7 +237,8 @@ fun ChatScreen(
         ContextStatusBar(
             currentActivity = currentActivity,
             detectedObjects = currentVisionContext, // Use ContextManager state
-            currentAudio = currentAudio
+            currentAudio = currentAudio,
+            acousticScene = currentAcousticScene
         )
         
         // Messages list (fills remaining space, scrollable)
@@ -310,12 +323,26 @@ fun ChatScreen(
             }
         }
         
-        // Input field (already has Row + Send button built-in)
+        // Input field with voice input
         ChatInputField(
             onSendMessage = { text ->
                 chatViewModel.sendMessage(text)
             },
             enabled = !isLoading,
+            isRecognizing = isSpeechRecognizing,
+            partialResult = speechPartialResult,
+            onVoiceClick = {
+                if (isSpeechRecognizing) {
+                    chatViewModel.stopSpeechRecognition()
+                } else {
+                    chatViewModel.startSpeechRecognition { recognizedText ->
+                        // Auto-send or just fill the input
+                        if (recognizedText.isNotBlank()) {
+                            chatViewModel.sendMessage(recognizedText)
+                        }
+                    }
+                }
+            },
             modifier = Modifier
                 .navigationBarsPadding()
                 .imePadding()

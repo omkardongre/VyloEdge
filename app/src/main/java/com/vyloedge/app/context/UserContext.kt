@@ -11,6 +11,10 @@ data class UserContext(
     // Audio classification (from Edge Impulse audio model)
     val recentSounds: List<String> = emptyList(), // doorbell, music, speech, etc.
     
+    // Acoustic scene classification (from Edge Impulse acoustic model)
+    val acousticScene: String? = null,  // indoor, car, cafe, street, transit
+    val acousticSceneConfidence: Float = 0f,
+    
     // Vision detection (from MediaPipe object detection)
     val visibleObjects: List<String> = emptyList(), // laptop, cup, person, etc.
     

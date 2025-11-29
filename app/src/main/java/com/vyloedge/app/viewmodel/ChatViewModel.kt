@@ -4,6 +4,8 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.vyloedge.app.audio.AcousticSceneService
+import com.vyloedge.app.audio.AudioCaptureManager
 import com.vyloedge.app.audio.ClassificationService
 import com.vyloedge.app.context.ContextManager
 import com.vyloedge.app.context.PromptBuilder
@@ -12,6 +14,8 @@ import com.vyloedge.app.data.MessageType
 import com.vyloedge.app.ml.GemmaInferenceService
 import com.vyloedge.app.ml.GemmaModel
 import com.vyloedge.app.sensors.ActivityRecognitionService
+import com.vyloedge.app.speech.VoskSpeechService
+import com.vyloedge.app.speech.VoskRecognitionState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -51,9 +55,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _isVisionActive = MutableStateFlow(false)
     val isVisionActive: StateFlow<Boolean> = _isVisionActive.asStateFlow()
     
+    // Speech recognition state
+    private val _isSpeechRecognizing = MutableStateFlow(false)
+    val isSpeechRecognizing: StateFlow<Boolean> = _isSpeechRecognizing.asStateFlow()
+    
+    private val _speechPartialResult = MutableStateFlow("")
+    val speechPartialResult: StateFlow<String> = _speechPartialResult.asStateFlow()
+    
     private val classificationService = ClassificationService(application)
     private val activityService = ActivityRecognitionService(application)
     private val gemmaService = GemmaInferenceService(application)
+    private val speechService = VoskSpeechService(application)
+    
+    // Acoustic scene service (shares AudioCaptureManager with classificationService)
+    private val acousticAudioManager = AudioCaptureManager(application)
+    private val acousticSceneService = AcousticSceneService(application, acousticAudioManager)
+    
+    // Vosk model loading state
+    val isVoskModelLoaded: StateFlow<Boolean> = speechService.isModelLoaded
+    val isVoskModelLoading: StateFlow<Boolean> = speechService.isModelLoading
     
     // Context management
     private val contextManager = ContextManager(application)
@@ -74,6 +94,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         .map { it.visibleObjects }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     
+    // Expose current acoustic scene for UI
+    val currentAcousticScene: StateFlow<String?> = contextManager.currentContext
+        .map { it.acousticScene }
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+    
     companion object {
         private const val TAG = "ChatViewModel"
     }
@@ -83,8 +108,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         classificationService.initialize()
         activityService.initialize()
         
+        // Start acoustic scene detection
+        initializeAcousticSceneService()
+        
         // Check if LLM model is available
         initializeLlm()
+    }
+    
+    /**
+     * Initialize acoustic scene service and observe state changes
+     */
+    private fun initializeAcousticSceneService() {
+        viewModelScope.launch {
+            // Observe acoustic scene changes and update context
+            acousticSceneService.currentScene.collect { sceneState ->
+                when (sceneState) {
+                    is AcousticSceneService.SceneState.Detected -> {
+                        contextManager.updateAcousticScene(
+                            sceneState.scene,
+                            sceneState.confidence
+                        )
+                        Log.d(TAG, "🏠 Acoustic scene updated: ${sceneState.scene}")
+                    }
+                    is AcousticSceneService.SceneState.Unknown -> {
+                        contextManager.updateAcousticScene(null, 0f)
+                    }
+                    else -> { /* Detecting or Error - no update */ }
+                }
+            }
+        }
+    }
+    
+    /**
+     * Start acoustic scene detection
+     */
+    fun startAcousticSceneDetection() {
+        if (hasAudioPermission()) {
+            acousticSceneService.start()
+            Log.i(TAG, "🏠 Started acoustic scene detection")
+        }
+    }
+    
+    /**
+     * Stop acoustic scene detection
+     */
+    fun stopAcousticSceneDetection() {
+        acousticSceneService.stop()
+        Log.i(TAG, "🏠 Stopped acoustic scene detection")
     }
     
     /**
@@ -396,10 +466,142 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         initializeLlm()
     }
     
+    // ==================== Speech Recognition (Vosk) ====================
+    
+    /**
+     * Initialize Vosk speech model. Call this at app startup.
+     */
+    fun initializeVoskModel() {
+        speechService.initializeModel(
+            onComplete = {
+                Log.i(TAG, "Vosk model ready for speech recognition")
+            },
+            onError = { error ->
+                Log.e(TAG, "Vosk model failed: $error")
+            }
+        )
+    }
+    
+    /**
+     * Check if speech recognition is ready
+     */
+    fun isSpeechRecognitionReady(): Boolean {
+        return speechService.isReady()
+    }
+    
+    // Track if audio was listening before speech recognition started
+    private var wasAudioListening = false
+    
+    /**
+     * Start speech recognition (Vosk offline)
+     * @param onResult Callback with transcribed text
+     */
+    fun startSpeechRecognition(onResult: (String) -> Unit) {
+        if (_isSpeechRecognizing.value) {
+            Log.w(TAG, "Speech recognition already active")
+            return
+        }
+        
+        // Check if Vosk model is loaded
+        if (!speechService.isReady()) {
+            Log.e(TAG, "Vosk model not ready")
+            // Try to initialize if not already loading
+            if (!speechService.isModelLoading.value) {
+                initializeVoskModel()
+            }
+            return
+        }
+        
+        // IMPORTANT: Stop Edge Impulse audio capture to free the microphone
+        // Vosk and AudioRecord cannot use mic simultaneously
+        wasAudioListening = _isListening.value
+        if (wasAudioListening) {
+            Log.i(TAG, "Pausing audio classification for speech recognition")
+            stopListening()
+        }
+        
+        _isSpeechRecognizing.value = true
+        _speechPartialResult.value = ""
+        
+        // Collect partial results from Vosk service
+        viewModelScope.launch {
+            speechService.partialResult.collect { partial ->
+                if (partial.isNotBlank()) {
+                    Log.d(TAG, "ViewModel received partial: $partial")
+                    _speechPartialResult.value = partial
+                }
+            }
+        }
+        
+        // Start Vosk listening
+        speechService.startListening(
+            onResult = { text ->
+                Log.d(TAG, "Vosk result: $text")
+                _isSpeechRecognizing.value = false
+                _speechPartialResult.value = ""
+                
+                // Resume audio classification if it was running before
+                if (wasAudioListening) {
+                    Log.i(TAG, "Resuming audio classification")
+                    startListening()
+                }
+                
+                if (text.isNotBlank()) {
+                    onResult(text)
+                }
+            },
+            onError = { error ->
+                Log.e(TAG, "Vosk error: $error")
+                _isSpeechRecognizing.value = false
+                _speechPartialResult.value = ""
+                
+                // Resume audio classification if it was running before
+                if (wasAudioListening) {
+                    Log.i(TAG, "Resuming audio classification after error")
+                    startListening()
+                }
+            }
+        )
+    }
+    
+    /**
+     * Stop speech recognition
+     */
+    fun stopSpeechRecognition() {
+        speechService.stopListening()
+        _isSpeechRecognizing.value = false
+        
+        // Resume audio classification if it was running before
+        if (wasAudioListening) {
+            Log.i(TAG, "Resuming audio classification after stop")
+            startListening()
+            wasAudioListening = false
+        }
+    }
+    
+    /**
+     * Cancel speech recognition
+     */
+    fun cancelSpeechRecognition() {
+        speechService.cancel()
+        _isSpeechRecognizing.value = false
+        _speechPartialResult.value = ""
+        
+        // Resume audio classification if it was running before
+        if (wasAudioListening) {
+            Log.i(TAG, "Resuming audio classification after cancel")
+            startListening()
+            wasAudioListening = false
+        }
+    }
+    
     override fun onCleared() {
         super.onCleared()
         classificationService.release()
         activityService.release()
+        acousticSceneService.destroy()
+        acousticAudioManager.release()
         gemmaService.close()
+        speechService.release()
     }
 }

@@ -45,6 +45,16 @@ class ContextManager(private val context: Context) {
     }
     
     /**
+     * Update acoustic scene (from AcousticSceneService)
+     */
+    fun updateAcousticScene(scene: String?, confidence: Float = 0f) {
+        _currentContext.value = _currentContext.value.copy(
+            acousticScene = scene,
+            acousticSceneConfidence = confidence
+        )
+    }
+    
+    /**
      * Update time of day
      */
     fun updateTimeOfDay() {

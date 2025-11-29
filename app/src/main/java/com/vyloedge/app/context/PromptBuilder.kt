@@ -37,6 +37,11 @@ class PromptBuilder {
             parts.add("Current activity: $it")
         }
         
+        // Acoustic scene (environment type)
+        context.acousticScene?.let {
+            parts.add("Environment: $it")
+        }
+        
         // Audio environment
         if (context.recentSounds.isNotEmpty()) {
             parts.add("Nearby sounds: ${context.recentSounds.joinToString(", ")}")
