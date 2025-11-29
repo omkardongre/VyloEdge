@@ -683,8 +683,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     
+    /**
+     * Cancel ongoing LLM generation
+     */
+    fun cancelGeneration() {
+        if (gemmaService.isCurrentlyGenerating()) {
+            gemmaService.cancelGeneration()
+            _isLoading.value = false
+            Log.d(TAG, "LLM generation cancelled")
+        }
+    }
+    
     override fun onCleared() {
         super.onCleared()
+        // Cancel any ongoing generation
+        gemmaService.cancelGeneration()
         classificationService.release()
         activityService.release()
         acousticSceneService.destroy()

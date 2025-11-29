@@ -55,19 +55,28 @@ class VectorStore {
     }
     
     /**
-     * Find similar chunks using HNSW vector search
+     * Find similar chunks using HNSW vector search across ALL documents
      */
     fun findSimilarChunks(
         queryEmbedding: FloatArray,
         topK: Int = 5
     ): List<Pair<Float, Chunk>> {
         return try {
-            chunkBox
+            val totalChunks = chunkBox.count()
+            Log.d(TAG, "Searching across $totalChunks chunks from ${documentBox.count()} documents")
+            
+            val results = chunkBox
                 .query(Chunk_.embedding.nearestNeighbors(queryEmbedding, topK * 2))
                 .build()
                 .findWithScores()
                 .map { Pair(it.score.toFloat(), it.get()) }
                 .take(topK)
+            
+            // Log which documents the results came from
+            val docNames = results.map { it.second.documentName }.distinct()
+            Log.d(TAG, "Found ${results.size} results from documents: $docNames")
+            
+            results
         } catch (e: Exception) {
             Log.e(TAG, "Vector search failed: ${e.message}", e)
             emptyList()

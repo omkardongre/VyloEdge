@@ -23,6 +23,38 @@ class RAGRetriever(private val context: Context) {
         private const val DEFAULT_TOP_K = 3
         private const val MAX_CONTEXT_CHARS = 1500  // Limit context to avoid LLM overflow
         private const val MAX_CHUNK_CHARS = 500     // Truncate individual chunks
+        
+        // Patterns that indicate a real question (not just greeting)
+        private val QUESTION_PATTERNS = listOf(
+            "what", "how", "why", "when", "where", "who", "which",
+            "explain", "describe", "tell me", "can you", "could you",
+            "summarize", "summary", "about", "regarding", "details",
+            "help", "show", "find", "search", "look up", "?",
+            "document", "file", "content", "information"
+        )
+        
+        // Simple greetings that should NOT trigger RAG
+        private val GREETING_PATTERNS = listOf(
+            "hi", "hello", "hey", "good morning", "good afternoon", 
+            "good evening", "thanks", "thank you", "bye", "goodbye"
+        )
+    }
+    
+    /**
+     * Check if query is a real question that should use RAG
+     */
+    private fun isRelevantQuery(query: String): Boolean {
+        val lowerQuery = query.lowercase().trim()
+        
+        // Skip if it's just a greeting
+        if (GREETING_PATTERNS.any { lowerQuery == it || lowerQuery.startsWith("$it ") || lowerQuery.startsWith("$it,") }) {
+            if (!QUESTION_PATTERNS.any { lowerQuery.contains(it) }) {
+                return false
+            }
+        }
+        
+        // Must contain question indicators or be longer than a simple greeting
+        return lowerQuery.length > 10 || QUESTION_PATTERNS.any { lowerQuery.contains(it) }
     }
     
     private val documentParser = DocumentParser(context)
@@ -125,6 +157,12 @@ class RAGRetriever(private val context: Context) {
         
         if (vectorStore.getTotalChunkCount() == 0L) {
             Log.d(TAG, "No documents indexed")
+            return@withContext emptyList()
+        }
+        
+        // Skip RAG for simple greetings
+        if (!isRelevantQuery(query)) {
+            Log.d(TAG, "Skipping RAG for non-question: ${query.take(30)}...")
             return@withContext emptyList()
         }
         

@@ -18,11 +18,15 @@ class GemmaInferenceService(private val context: Context) {
     private var llmSession: LlmInferenceSession? = null
     private var isInitialized = false
     private var currentModel: GemmaModel? = null
+    @Volatile
+    private var isGenerating = false
+    private var sessionTurnCount = 0
     
     companion object {
         private const val TAG = "GemmaInferenceService"
         private const val MAX_TOKENS = 1024
         private const val DECODE_TOKEN_OFFSET = 256
+        private const val MAX_TURNS_PER_SESSION = 8  // Reset after N conversation turns
     }
 
     /**
@@ -77,11 +81,17 @@ class GemmaInferenceService(private val context: Context) {
             .setTopP(model.topP)
             .build()
         
-        llmSession?.close()
+        try {
+            llmSession?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error closing previous session: ${e.message}")
+        }
+        
         llmSession = LlmInferenceSession.createFromOptions(
             llmInference ?: throw IllegalStateException("LLM inference not initialized"),
             sessionOptions
         )
+        sessionTurnCount = 0
         
         Log.d(TAG, "New session created")
     }
@@ -116,6 +126,7 @@ class GemmaInferenceService(private val context: Context) {
 
     /**
      * Generate response with streaming callback for progressive updates
+     * Maintains conversation context within session, auto-resets on context overflow
      * @param prompt User input text
      * @param onPartialResult Callback invoked with partial results as they're generated
      * @return Final complete response
@@ -128,28 +139,73 @@ class GemmaInferenceService(private val context: Context) {
             throw IllegalStateException("Model not initialized. Call initialize() first")
         }
         
+        // Prevent concurrent generation
+        if (isGenerating) {
+            throw IllegalStateException("Previous invocation still processing")
+        }
+        
+        isGenerating = true
+        
         try {
-            val session = llmSession ?: throw IllegalStateException("Session not created")
+            // Reset session proactively if approaching context limit
+            if (sessionTurnCount >= MAX_TURNS_PER_SESSION) {
+                Log.d(TAG, "Proactive session reset after $sessionTurnCount turns")
+                createSession()
+            }
             
+            // Try to generate, auto-retry with fresh session on context overflow
+            generateWithAutoRetry(prompt, onPartialResult)
+            
+        } finally {
+            isGenerating = false
+        }
+    }
+    
+    /**
+     * Internal method that handles generation with automatic retry on context overflow
+     */
+    private suspend fun generateWithAutoRetry(
+        prompt: String,
+        onPartialResult: (String) -> Unit,
+        isRetry: Boolean = false
+    ): String {
+        val session = llmSession ?: throw IllegalStateException("Session not created")
+        
+        return try {
             // Add query chunk
             session.addQueryChunk(prompt)
+            sessionTurnCount++
             
-            // Generate response with async callback using ProgressListener
+            // Generate response with async callback
             val futureResult = session.generateResponseAsync { partialResult, done ->
-                // Update UI with partial result
-                // Note: This callback runs on a background thread
                 onPartialResult(partialResult)
             }
             
             // Wait for completion and get final result
             val response = futureResult.get()
             
-            Log.d(TAG, "Streaming complete (${response.length} chars)")
+            Log.d(TAG, "Streaming complete (${response.length} chars), turn $sessionTurnCount")
             response
             
         } catch (e: Exception) {
+            val errorMsg = e.message ?: ""
+            
+            // Check if this is a context overflow error (addQueryChunk failed)
+            if (!isRetry && (errorMsg.contains("add query chunk") || errorMsg.contains("context"))) {
+                Log.w(TAG, "Context overflow detected, auto-resetting session and retrying")
+                createSession()
+                // Retry once with fresh session
+                return generateWithAutoRetry(prompt, onPartialResult, isRetry = true)
+            }
+            
+            // For other errors or if retry also failed, reset and throw
             Log.e(TAG, "Error in streaming generation: ${e.message}", e)
-            throw InferenceException("Failed to generate streaming response: ${e.message}", e)
+            try {
+                createSession()
+            } catch (resetError: Exception) {
+                Log.e(TAG, "Failed to reset session: ${resetError.message}")
+            }
+            throw InferenceException("Failed to generate response: ${e.message}", e)
         }
     }
 
@@ -191,6 +247,26 @@ class GemmaInferenceService(private val context: Context) {
      * Check if service is ready for inference
      */
     fun isReady(): Boolean = isInitialized
+    
+    /**
+     * Check if currently generating a response
+     */
+    fun isCurrentlyGenerating(): Boolean = isGenerating
+    
+    /**
+     * Cancel current generation by resetting session
+     */
+    fun cancelGeneration() {
+        if (isGenerating) {
+            Log.d(TAG, "Cancelling generation")
+            isGenerating = false
+            try {
+                createSession()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error cancelling: ${e.message}")
+            }
+        }
+    }
 
     /**
      * Get currently loaded model
