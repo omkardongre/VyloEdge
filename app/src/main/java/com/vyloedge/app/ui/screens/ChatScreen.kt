@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
@@ -95,6 +96,8 @@ fun ChatScreen(
     var cameraPermissionGranted by remember { mutableStateOf(false) }
     // Track if user wants camera preview visible
     var showCameraPreview by remember { mutableStateOf(false) }
+    // Track if documents screen is shown
+    var showDocumentsScreen by remember { mutableStateOf(false) }
     
     // Update chat context when objects detected
     LaunchedEffect(detectedObjects) {
@@ -226,6 +229,17 @@ fun ChatScreen(
                             MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
+                
+                // Documents button (RAG)
+                IconButton(
+                    onClick = { showDocumentsScreen = true }
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Description,
+                        contentDescription = "Documents",
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
             },
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -346,6 +360,14 @@ fun ChatScreen(
             modifier = Modifier
                 .navigationBarsPadding()
                 .imePadding()
+        )
+    }
+    
+    // Documents screen overlay
+    if (showDocumentsScreen) {
+        DocumentsScreen(
+            ragRetriever = chatViewModel.ragRetriever,
+            onBackClick = { showDocumentsScreen = false }
         )
     }
 }
