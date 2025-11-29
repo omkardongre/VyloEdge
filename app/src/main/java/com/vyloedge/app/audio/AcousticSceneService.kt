@@ -70,10 +70,21 @@ class AcousticSceneService(
             return
         }
         
+        // Check if classifier is available
+        if (!EdgeImpulseAcousticClassifier.isAvailable()) {
+            val error = EdgeImpulseAcousticClassifier.getLoadError() ?: "Unknown error"
+            Log.e(TAG, "❌ Cannot start: classifier not available. Error: $error")
+            _currentScene.value = SceneState.Error("Classifier not available: $error")
+            return
+        }
+        
         Log.i(TAG, "🏠 Starting acoustic scene service")
         _isRunning.value = true
         
         classificationJob = scope.launch {
+            // Initial delay to let app settle
+            delay(5_000L)
+            
             while (isActive) {
                 try {
                     classifyCurrentScene()

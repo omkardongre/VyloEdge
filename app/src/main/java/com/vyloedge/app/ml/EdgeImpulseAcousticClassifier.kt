@@ -19,17 +19,27 @@ import android.util.Log
 class EdgeImpulseAcousticClassifier {
     
     companion object {
-        private const val TAG = "AcousticClassifier"
+        private const val TAG = "EdgeImpulseAcoustic"
+        
+        private var libraryLoaded = false
+        private var loadError: String? = null
         
         init {
             try {
                 System.loadLibrary("vyloedge_acoustic")
+                libraryLoaded = true
                 Log.i(TAG, "✅ Acoustic scene classifier native library loaded")
             } catch (e: UnsatisfiedLinkError) {
-                Log.e(TAG, "❌ Failed to load native library", e)
-                throw e
+                loadError = e.message
+                Log.e(TAG, "❌ Failed to load native library: ${e.message}")
+            } catch (e: Exception) {
+                loadError = e.message
+                Log.e(TAG, "❌ Error loading native library: ${e.message}")
             }
         }
+        
+        fun isAvailable(): Boolean = libraryLoaded
+        fun getLoadError(): String? = loadError
     }
     
     // Native methods
@@ -77,6 +87,11 @@ class EdgeImpulseAcousticClassifier {
      * @return List of scene results sorted by confidence
      */
     fun classify(audioData: FloatArray): List<SceneResult> {
+        if (!libraryLoaded) {
+            Log.e(TAG, "❌ Cannot classify: native library not loaded. Error: $loadError")
+            return emptyList()
+        }
+        
         Log.d(TAG, "classify() - received ${audioData.size} audio samples")
         
         // Verify input size

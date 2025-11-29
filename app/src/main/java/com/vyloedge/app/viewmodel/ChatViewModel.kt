@@ -119,8 +119,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Initialize acoustic scene service and observe state changes
      */
     private fun initializeAcousticSceneService() {
+        // Start the service if we have audio permission
+        if (hasAudioPermission()) {
+            acousticSceneService.start()
+            Log.i(TAG, "🏠 Auto-started acoustic scene detection")
+        } else {
+            Log.w(TAG, "🏠 Acoustic scene: waiting for audio permission")
+        }
+        
+        // Observe acoustic scene changes and update context
         viewModelScope.launch {
-            // Observe acoustic scene changes and update context
             acousticSceneService.currentScene.collect { sceneState ->
                 when (sceneState) {
                     is AcousticSceneService.SceneState.Detected -> {
@@ -133,7 +141,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     is AcousticSceneService.SceneState.Unknown -> {
                         contextManager.updateAcousticScene(null, 0f)
                     }
-                    else -> { /* Detecting or Error - no update */ }
+                    is AcousticSceneService.SceneState.Error -> {
+                        Log.e(TAG, "🏠 Acoustic scene error: ${sceneState.message}")
+                    }
+                    else -> { /* Detecting - no update */ }
                 }
             }
         }
