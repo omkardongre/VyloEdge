@@ -139,3 +139,68 @@ target_link_libraries(vyloedge_activity
         XNNPACK
         cpuinfo
         pthreadpool)
+
+# =============================================================================
+# ACOUSTIC SCENE CLASSIFICATION LIBRARY (Model 3)
+# =============================================================================
+
+project("vyloedge_acoustic")
+
+set(ACOUSTIC_SDK_FOLDER acoustic-model/edge-impulse-sdk)
+
+link_directories(${CMAKE_SOURCE_DIR}/tflite/android64)
+
+# Create acoustic scene classifier library
+add_library(vyloedge_acoustic SHARED
+        acoustic-classifier.cpp)
+
+# Acoustic model specific compile definitions (isolated from other models)
+target_compile_definitions(vyloedge_acoustic PRIVATE
+    -DEI_CLASSIFIER_ENABLE_DETECTION_POSTPROCESS_OP=1
+    -DEI_CLASSIFIER_USE_FULL_TFLITE=1
+    -DNDEBUG
+)
+
+target_include_directories(vyloedge_acoustic PRIVATE
+        acoustic-model
+        .
+)
+
+# Collect C source files from Acoustic Model SDK
+file(GLOB ACOUSTIC_C_SOURCE_FILES
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/CMSIS/DSP/Source/TransformFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/CMSIS/DSP/Source/CommonTables/*.c"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/CMSIS/DSP/Source/BasicMathFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/CMSIS/DSP/Source/ComplexMathFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/CMSIS/DSP/Source/FastMathFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/CMSIS/DSP/Source/SupportFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/CMSIS/DSP/Source/MatrixFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/CMSIS/DSP/Source/StatisticsFunctions/*.c"
+)
+
+# Collect C++ source files from Acoustic Model SDK
+file(GLOB ACOUSTIC_CPP_SOURCE_FILES
+        "${CMAKE_SOURCE_DIR}/acoustic-model/tflite-model/*.cpp"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/dsp/kissfft/*.cpp"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/dsp/dct/*.cpp"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/dsp/memory.cpp"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/porting/posix/*.c*"
+        "${CMAKE_SOURCE_DIR}/acoustic-model/edge-impulse-sdk/porting/mingw32/*.c*"
+)
+
+LIST(APPEND ACOUSTIC_CPP_SOURCE_FILES "${ACOUSTIC_SDK_FOLDER}/tensorflow/lite/c/common.c")
+
+target_sources(vyloedge_acoustic PRIVATE ${ACOUSTIC_C_SOURCE_FILES} ${ACOUSTIC_CPP_SOURCE_FILES})
+
+# Link TensorFlow Lite for acoustic classifier
+target_link_libraries(vyloedge_acoustic
+        android
+        log
+        tensorflow-lite
+        farmhash
+        fft2d_fftsg
+        fft2d_fftsg2d
+        ruy
+        XNNPACK
+        cpuinfo
+        pthreadpool)
