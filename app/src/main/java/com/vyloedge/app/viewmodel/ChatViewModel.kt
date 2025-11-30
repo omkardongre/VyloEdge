@@ -24,6 +24,15 @@ import com.vyloedge.app.functions.LLMResponse
 import com.vyloedge.app.sensors.GestureRecognitionService
 import com.vyloedge.app.gesture.GestureActionMapper
 import com.vyloedge.app.tts.TextToSpeechService
+import com.vyloedge.app.intelligence.ProactiveAssistant
+import com.vyloedge.app.intelligence.ProactiveSuggestion
+import com.vyloedge.app.safety.EmergencyDetectionService
+import com.vyloedge.app.safety.EmergencyState
+import com.vyloedge.app.accessibility.VisualAccessibilityService
+import com.vyloedge.app.accessibility.AccessibilityMode
+import com.vyloedge.app.accessibility.DetectedObject
+import com.vyloedge.app.accessibility.HearingAccessibilityService
+import com.vyloedge.app.health.HealthMonitoringService
 import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -113,6 +122,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val ttsService = TextToSpeechService(application)
     val isTtsEnabled: StateFlow<Boolean> = ttsService.isEnabled
     val isTtsSpeaking: StateFlow<Boolean> = ttsService.isSpeaking
+    
+    // Proactive AI Assistant (contextual intelligence)
+    private val proactiveAssistant = ProactiveAssistant(application)
+    val currentSuggestion: StateFlow<ProactiveSuggestion?> = proactiveAssistant.currentSuggestion
+    
+    // Emergency Detection Service (fall + distress)
+    private val emergencyService = EmergencyDetectionService(application)
+    val emergencyState: StateFlow<EmergencyState> = emergencyService.emergencyState
+    val emergencyCountdown: StateFlow<Int> = emergencyService.countdownSeconds
+    
+    // Visual Accessibility Service
+    private val visualAccessibility = VisualAccessibilityService(application, ttsService)
+    val isVisualAccessibilityEnabled: StateFlow<Boolean> = visualAccessibility.isEnabled
+    val accessibilityMode: StateFlow<AccessibilityMode> = visualAccessibility.currentMode
+    
+    // Hearing Accessibility Service
+    private val hearingAccessibility = HearingAccessibilityService(application)
+    val isHearingAccessibilityEnabled: StateFlow<Boolean> = hearingAccessibility.isEnabled
+    val currentSoundAlert = hearingAccessibility.currentSound
+    
+    // Health Monitoring Service
+    private val healthMonitoring = HealthMonitoringService(application)
+    val dailyHealthSummary = healthMonitoring.dailySummary
+    val sedentaryAlert = healthMonitoring.sedentaryAlert
     
     // Generation cancellation and tracking
     private var currentGenerationJob: kotlinx.coroutines.Job? = null
@@ -775,6 +808,20 @@ $basePrompt
         // Update context manager (no chat spam)
         val recentSounds = listOf(eventName)
         contextManager.updateSounds(recentSounds)
+        
+        // Feed to emergency detection (distress sounds)
+        emergencyService.processAudioClassification(eventName, confidence)
+        
+        // Feed to hearing accessibility (sound alerts)
+        hearingAccessibility.processAudioClassification(eventName, confidence)
+        
+        // Feed cough detection to health monitoring
+        if (eventName.lowercase() == "cough") {
+            healthMonitoring.processCoughDetection(true, confidence)
+        }
+        
+        // Update proactive context
+        updateProactiveContext()
     }
     
     /**
@@ -809,6 +856,12 @@ $basePrompt
     private fun onActivityDetected(activity: String, confidence: Float) {
         contextManager.updateActivity(activity)
         // No chat message - shown in Context Status Bar only
+        
+        // Feed to health monitoring
+        healthMonitoring.processActivity(activity, confidence)
+        
+        // Update proactive context
+        updateProactiveContext()
     }
     
     /**
@@ -1101,6 +1154,132 @@ $basePrompt
         ttsService.setSpeechRate(rate)
     }
     
+    // ==================== Proactive Assistant Functions ====================
+    
+    /**
+     * Dismiss current proactive suggestion
+     */
+    fun dismissSuggestion() {
+        proactiveAssistant.dismissSuggestion()
+    }
+    
+    /**
+     * Execute proactive suggestion action
+     */
+    fun executeSuggestionAction(action: String) {
+        val response = proactiveAssistant.executeSuggestionAction(action)
+        addMessage(content = response, isUser = false, type = MessageType.SYSTEM)
+        proactiveAssistant.dismissSuggestion()
+    }
+    
+    /**
+     * Update proactive context from all sensors
+     */
+    private fun updateProactiveContext() {
+        val context = contextManager.currentContext.value
+        proactiveAssistant.updateContext(
+            activity = context.currentActivity,
+            acousticScene = context.acousticScene,
+            objects = context.visibleObjects,
+            sounds = context.recentSounds
+        )
+    }
+    
+    // ==================== Emergency Detection Functions ====================
+    
+    /**
+     * Enable/disable emergency detection
+     */
+    fun setEmergencyDetectionEnabled(enabled: Boolean) {
+        emergencyService.setEnabled(enabled)
+        Log.i(TAG, "Emergency detection ${if (enabled) "enabled" else "disabled"}")
+    }
+    
+    /**
+     * Cancel emergency alert
+     */
+    fun cancelEmergency() {
+        emergencyService.cancelEmergency()
+        Log.i(TAG, "Emergency cancelled by user")
+    }
+    
+    /**
+     * Add emergency contact
+     */
+    fun addEmergencyContact(name: String, phone: String, relationship: String = "") {
+        emergencyService.addEmergencyContact(name, phone, relationship)
+    }
+    
+    /**
+     * Trigger manual emergency (for testing or panic button)
+     */
+    fun triggerManualEmergency() {
+        emergencyService.triggerManualEmergency()
+    }
+    
+    // ==================== Visual Accessibility Functions ====================
+    
+    /**
+     * Toggle visual accessibility mode
+     */
+    fun toggleVisualAccessibility() {
+        val newState = !visualAccessibility.isEnabled.value
+        visualAccessibility.setEnabled(newState)
+        Log.i(TAG, "Visual accessibility ${if (newState) "enabled" else "disabled"}")
+    }
+    
+    /**
+     * Set accessibility mode
+     */
+    fun setAccessibilityMode(mode: AccessibilityMode) {
+        visualAccessibility.setMode(mode)
+    }
+    
+    /**
+     * Process detected objects for accessibility
+     */
+    fun processObjectsForAccessibility(objects: List<DetectedObject>) {
+        visualAccessibility.processDetectedObjects(objects)
+    }
+    
+    // ==================== Hearing Accessibility Functions ====================
+    
+    /**
+     * Toggle hearing accessibility mode
+     */
+    fun toggleHearingAccessibility() {
+        val newState = !hearingAccessibility.isEnabled.value
+        hearingAccessibility.setEnabled(newState)
+        Log.i(TAG, "Hearing accessibility ${if (newState) "enabled" else "disabled"}")
+    }
+    
+    // ==================== Health Monitoring Functions ====================
+    
+    /**
+     * Toggle health monitoring
+     */
+    fun toggleHealthMonitoring() {
+        val newState = !healthMonitoring.isEnabled.value
+        healthMonitoring.setEnabled(newState)
+        Log.i(TAG, "Health monitoring ${if (newState) "enabled" else "disabled"}")
+    }
+    
+    /**
+     * Dismiss sedentary alert
+     */
+    fun dismissSedentaryAlert() {
+        healthMonitoring.dismissSedentaryAlert()
+    }
+    
+    /**
+     * Get health insights from LLM
+     */
+    suspend fun getHealthInsights(): String {
+        return healthMonitoring.getHealthInsights { prompt ->
+            gemmaService.generateResponse(prompt).toString()
+        }
+    }
+    
     override fun onCleared() {
         super.onCleared()
         // Cancel any ongoing generation
@@ -1113,5 +1292,10 @@ $basePrompt
         gemmaService.close()
         speechService.release()
         ttsService.release()
+        proactiveAssistant.release()
+        emergencyService.release()
+        visualAccessibility.release()
+        hearingAccessibility.release()
+        healthMonitoring.release()
     }
 }

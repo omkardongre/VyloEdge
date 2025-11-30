@@ -60,8 +60,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vyloedge.app.ui.components.ChatInputField
 import com.vyloedge.app.ui.components.ContextStatusBar
 import com.vyloedge.app.ui.components.MessageBubble
+import com.vyloedge.app.ui.components.EmergencyOverlay
+import com.vyloedge.app.ui.components.ProactiveSuggestionCard
+import com.vyloedge.app.ui.components.SoundAlertBanner
 import com.vyloedge.app.viewmodel.ChatViewModel
 import com.vyloedge.app.viewmodel.VisionViewModel
+import com.vyloedge.app.accessibility.SoundType
 
 /**
  * Main chat screen with message list, input field, and microphone button
@@ -106,6 +110,17 @@ fun ChatScreen(
     // TTS states
     val isTtsEnabled by chatViewModel.isTtsEnabled.collectAsState()
     val isTtsSpeaking by chatViewModel.isTtsSpeaking.collectAsState()
+    
+    // Emergency states
+    val emergencyState by chatViewModel.emergencyState.collectAsState()
+    val emergencyCountdown by chatViewModel.emergencyCountdown.collectAsState()
+    
+    // Proactive suggestions
+    val currentSuggestion by chatViewModel.currentSuggestion.collectAsState()
+    
+    // Accessibility states
+    val isVisualAccessibilityEnabled by chatViewModel.isVisualAccessibilityEnabled.collectAsState()
+    val currentSoundAlert by chatViewModel.currentSoundAlert.collectAsState()
     
     // Track camera permission state
     var cameraPermissionGranted by remember { mutableStateOf(false) }
@@ -313,6 +328,23 @@ fun ChatScreen(
             lastGesture = lastGesture
         )
         
+        // Sound Alert Banner (Hearing Accessibility)
+        currentSoundAlert?.let { alert ->
+            SoundAlertBanner(
+                sound = alert.displayName,
+                icon = alert.icon,
+                isUrgent = alert.type == SoundType.URGENT,
+                onDismiss = { /* Auto-dismisses */ }
+            )
+        }
+        
+        // Proactive Suggestion Card
+        ProactiveSuggestionCard(
+            suggestion = currentSuggestion,
+            onAccept = { action -> chatViewModel.executeSuggestionAction(action) },
+            onDismiss = { chatViewModel.dismissSuggestion() }
+        )
+        
         // Messages list (fills remaining space, scrollable)
         LazyColumn(
             state = listState,
@@ -443,4 +475,11 @@ fun ChatScreen(
             onBackClick = { showDocumentsScreen = false }
         )
     }
+    
+    // Emergency overlay (highest priority)
+    EmergencyOverlay(
+        state = emergencyState,
+        countdown = emergencyCountdown,
+        onCancel = { chatViewModel.cancelEmergency() }
+    )
 }
