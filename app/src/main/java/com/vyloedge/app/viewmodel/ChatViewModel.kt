@@ -21,6 +21,8 @@ import com.vyloedge.app.functions.FunctionCallParser
 import com.vyloedge.app.functions.FunctionExecutor
 import com.vyloedge.app.functions.FunctionResult
 import com.vyloedge.app.functions.LLMResponse
+import com.vyloedge.app.sensors.GestureRecognitionService
+import com.vyloedge.app.gesture.GestureActionMapper
 import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -95,6 +97,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // Function calling system
     private val functionCallParser = FunctionCallParser()
     private val functionExecutor = FunctionExecutor(application)
+    
+    // Gesture recognition system
+    private val gestureService = GestureRecognitionService(application)
+    private val gestureActionMapper = GestureActionMapper()
+    
+    private val _isGestureActive = MutableStateFlow(false)
+    val isGestureActive: StateFlow<Boolean> = _isGestureActive.asStateFlow()
+    
+    private val _lastGesture = MutableStateFlow<String?>(null)
+    val lastGesture: StateFlow<String?> = _lastGesture.asStateFlow()
     
     // Generation cancellation and tracking
     private var currentGenerationJob: kotlinx.coroutines.Job? = null
@@ -949,12 +961,116 @@ $basePrompt
         }
     }
     
+    // ==================== Gesture Recognition ====================
+    
+    /**
+     * Start gesture recognition
+     * Detects gestures like wave, shake, tap, swipe and maps them to actions
+     */
+    fun startGestureRecognition() {
+        if (_isGestureActive.value) {
+            Log.w(TAG, "Gesture recognition already active")
+            return
+        }
+        
+        Log.i(TAG, "Starting gesture recognition")
+        _isGestureActive.value = true
+        
+        gestureService.start { gesture, confidence ->
+            onGestureDetected(gesture, confidence)
+        }
+    }
+    
+    /**
+     * Stop gesture recognition
+     */
+    fun stopGestureRecognition() {
+        Log.i(TAG, "Stopping gesture recognition")
+        _isGestureActive.value = false
+        _lastGesture.value = null
+        gestureService.stop()
+    }
+    
+    /**
+     * Handle detected gesture and execute mapped action
+     */
+    private fun onGestureDetected(gesture: String, confidence: Float) {
+        Log.d(TAG, "Gesture detected: $gesture (${(confidence * 100).toInt()}%)")
+        _lastGesture.value = gesture
+        
+        // Map gesture to action
+        val actionResult = gestureActionMapper.mapGestureToAction(gesture, confidence)
+        
+        // Execute action based on gesture
+        when (actionResult.action) {
+            GestureActionMapper.GestureAction.ACTIVATE_ASSISTANT -> {
+                // Start speech recognition (wave gesture)
+                Log.i(TAG, "🖐️ Wave gesture - Activating assistant")
+                if (isSpeechRecognitionReady() && !_isSpeechRecognizing.value) {
+                    startSpeechRecognition { transcribedText ->
+                        if (transcribedText.isNotBlank()) {
+                            sendMessage(transcribedText)
+                        }
+                    }
+                }
+                showGestureNotification(actionResult.message)
+            }
+            
+            GestureActionMapper.GestureAction.CANCEL_OPERATION -> {
+                // Cancel current operation (shake gesture)
+                Log.i(TAG, "🛑 Shake gesture - Cancelling operation")
+                if (_isLoading.value) {
+                    cancelGeneration()
+                } else if (_isSpeechRecognizing.value) {
+                    cancelSpeechRecognition()
+                }
+                showGestureNotification(actionResult.message)
+            }
+            
+            GestureActionMapper.GestureAction.CONFIRM_ACTION -> {
+                // Confirm action (tap gesture)
+                Log.i(TAG, "Tap gesture - Confirming")
+                showGestureNotification(actionResult.message)
+            }
+            
+            GestureActionMapper.GestureAction.NAVIGATE -> {
+                // Navigate/scroll (snake gesture)
+                Log.i(TAG, "Snake gesture - Navigate")
+                showGestureNotification(actionResult.message)
+            }
+            
+            GestureActionMapper.GestureAction.POSITIVE_FEEDBACK -> {
+                // Thumbs up confirmation
+                Log.i(TAG, "Thumbs up gesture - Positive feedback")
+                showGestureNotification(actionResult.message)
+            }
+            
+            GestureActionMapper.GestureAction.NONE -> {
+                // No action for idle
+            }
+        }
+    }
+    
+    /**
+     * Show gesture notification as a system message
+     */
+    private fun showGestureNotification(message: String) {
+        if (message.isNotBlank()) {
+            addMessage(
+                content = message,
+                isUser = false,
+                type = MessageType.SYSTEM
+            )
+        }
+    }
+    
     override fun onCleared() {
         super.onCleared()
         // Cancel any ongoing generation
         gemmaService.cancelGeneration()
         classificationService.release()
         activityService.release()
+        gestureService.release()
         acousticSceneService.destroy()
         acousticAudioManager.release()
         gemmaService.close()

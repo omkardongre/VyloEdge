@@ -29,6 +29,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DirectionsRun
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,6 +96,10 @@ fun ChatScreen(
     // Speech recognition states
     val isSpeechRecognizing by chatViewModel.isSpeechRecognizing.collectAsState()
     val speechPartialResult by chatViewModel.speechPartialResult.collectAsState()
+    
+    // Gesture recognition states
+    val isGestureActive by chatViewModel.isGestureActive.collectAsState()
+    val lastGesture by chatViewModel.lastGesture.collectAsState()
     
     // Track camera permission state
     var cameraPermissionGranted by remember { mutableStateOf(false) }
@@ -236,6 +241,26 @@ fun ChatScreen(
                     )
                 }
                 
+                // Gesture recognition button
+                IconButton(
+                    onClick = {
+                        if (isGestureActive) {
+                            chatViewModel.stopGestureRecognition()
+                        } else {
+                            chatViewModel.startGestureRecognition()
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Gesture,
+                        contentDescription = if (isGestureActive) "Stop gesture control" else "Start gesture control",
+                        tint = if (isGestureActive) 
+                            MaterialTheme.colorScheme.tertiary 
+                        else 
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                
                 // Documents button (RAG)
                 IconButton(
                     onClick = { showDocumentsScreen = true }
@@ -258,7 +283,8 @@ fun ChatScreen(
             currentActivity = currentActivity,
             detectedObjects = currentVisionContext, // Use ContextManager state
             currentAudio = currentAudio,
-            acousticScene = currentAcousticScene
+            acousticScene = currentAcousticScene,
+            lastGesture = lastGesture
         )
         
         // Messages list (fills remaining space, scrollable)

@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.DirectionsRun
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.AssistChip
@@ -18,7 +19,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Compact context status bar - SINGLE SOURCE of sensor data display
- * Shows activity, acoustic scene, audio, and vision as chips
+ * Shows activity, acoustic scene, audio, vision, and gesture as chips
  */
 @Composable
 fun ContextStatusBar(
@@ -26,11 +27,12 @@ fun ContextStatusBar(
     detectedObjects: List<String>,
     currentAudio: String? = null,
     acousticScene: String? = null,
+    lastGesture: String? = null,
     modifier: Modifier = Modifier
 ) {
     // Only show if we have context
     val hasContext = currentActivity != null || detectedObjects.isNotEmpty() || 
-                     currentAudio != null || acousticScene != null
+                     currentAudio != null || acousticScene != null || lastGesture != null
     if (hasContext) {
         Row(
             modifier = modifier
@@ -81,6 +83,18 @@ fun ContextStatusBar(
                     label = { Text(objectsText) },
                     leadingIcon = {
                         Icon(Icons.Filled.Camera, "Vision")
+                    },
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+            }
+            
+            // Gesture chip
+            if (lastGesture != null && lastGesture != "idle") {
+                AssistChip(
+                    onClick = { },
+                    label = { Text(lastGesture) },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Gesture, "Gesture")
                     }
                 )
             }

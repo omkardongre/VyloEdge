@@ -60,6 +60,9 @@ app/src/main/cpp/activity-model/
 # Acoustic Scene Model (separate from audio and activity)
 app/src/main/cpp/acoustic-model/
 
+# Gesture Recognition Model (separate Edge Impulse model)
+app/src/main/cpp/gesture-model/
+
 # TensorFlow Lite libraries (31MB, downloaded via script)
 app/src/main/cpp/tflite/android64/
 
@@ -71,6 +74,7 @@ app/src/main/cpp/tensorflow-lite/
 !app/src/main/cpp/audio-classifier.cpp
 !app/src/main/cpp/activity-classifier.cpp
 !app/src/main/cpp/acoustic-classifier.cpp
+!app/src/main/cpp/gesture-classifier.cpp
 !app/src/main/cpp/tflite/download_tflite_libs.sh
 
 # IDE files (Android Studio)
