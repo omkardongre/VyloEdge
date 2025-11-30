@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -100,6 +102,10 @@ fun ChatScreen(
     // Gesture recognition states
     val isGestureActive by chatViewModel.isGestureActive.collectAsState()
     val lastGesture by chatViewModel.lastGesture.collectAsState()
+    
+    // TTS states
+    val isTtsEnabled by chatViewModel.isTtsEnabled.collectAsState()
+    val isTtsSpeaking by chatViewModel.isTtsSpeaking.collectAsState()
     
     // Track camera permission state
     var cameraPermissionGranted by remember { mutableStateOf(false) }
@@ -255,6 +261,26 @@ fun ChatScreen(
                         imageVector = Icons.Filled.Gesture,
                         contentDescription = if (isGestureActive) "Stop gesture control" else "Start gesture control",
                         tint = if (isGestureActive) 
+                            MaterialTheme.colorScheme.tertiary 
+                        else 
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+                
+                // TTS toggle button
+                IconButton(
+                    onClick = { 
+                        if (isTtsSpeaking) {
+                            chatViewModel.stopTts()
+                        } else {
+                            chatViewModel.toggleTts()
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (isTtsEnabled) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+                        contentDescription = if (isTtsEnabled) "Disable voice output" else "Enable voice output",
+                        tint = if (isTtsEnabled) 
                             MaterialTheme.colorScheme.tertiary 
                         else 
                             MaterialTheme.colorScheme.onPrimaryContainer

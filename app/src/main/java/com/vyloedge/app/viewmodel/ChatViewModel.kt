@@ -23,6 +23,7 @@ import com.vyloedge.app.functions.FunctionResult
 import com.vyloedge.app.functions.LLMResponse
 import com.vyloedge.app.sensors.GestureRecognitionService
 import com.vyloedge.app.gesture.GestureActionMapper
+import com.vyloedge.app.tts.TextToSpeechService
 import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -107,6 +108,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     
     private val _lastGesture = MutableStateFlow<String?>(null)
     val lastGesture: StateFlow<String?> = _lastGesture.asStateFlow()
+    
+    // Text-to-Speech service
+    private val ttsService = TextToSpeechService(application)
+    val isTtsEnabled: StateFlow<Boolean> = ttsService.isEnabled
+    val isTtsSpeaking: StateFlow<Boolean> = ttsService.isSpeaking
     
     // Generation cancellation and tracking
     private var currentGenerationJob: kotlinx.coroutines.Job? = null
@@ -547,6 +553,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             // Check if response contains a function call
             if (isFunctionIntent) {
                 handlePotentialFunctionCall(fullResponse, messageIndex)
+            } else {
+                // Speak the response if TTS is enabled
+                speakResponse(fullResponse)
             }
             
         } catch (e: Exception) {
@@ -1052,16 +1061,44 @@ $basePrompt
     }
     
     /**
-     * Show gesture notification as a system message
+     * Show gesture notification (logged only, UI shows in top bar)
      */
     private fun showGestureNotification(message: String) {
         if (message.isNotBlank()) {
-            addMessage(
-                content = message,
-                isUser = false,
-                type = MessageType.SYSTEM
-            )
+            Log.d(TAG, "Gesture: $message")
+            // Gesture status shown in ContextStatusBar, no chat message needed
         }
+    }
+    
+    // ==================== TTS Functions ====================
+    
+    /**
+     * Toggle text-to-speech
+     */
+    fun toggleTts() {
+        val enabled = ttsService.toggle()
+        Log.i(TAG, "TTS ${if (enabled) "enabled" else "disabled"}")
+    }
+    
+    /**
+     * Speak a response using TTS
+     */
+    private fun speakResponse(text: String) {
+        ttsService.speakResponse(text)
+    }
+    
+    /**
+     * Stop current TTS speech
+     */
+    fun stopTts() {
+        ttsService.stop()
+    }
+    
+    /**
+     * Set TTS speech rate
+     */
+    fun setTtsSpeechRate(rate: Float) {
+        ttsService.setSpeechRate(rate)
     }
     
     override fun onCleared() {
@@ -1075,5 +1112,6 @@ $basePrompt
         acousticAudioManager.release()
         gemmaService.close()
         speechService.release()
+        ttsService.release()
     }
 }
