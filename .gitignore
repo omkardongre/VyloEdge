@@ -81,5 +81,5 @@ app/src/main/cpp/tensorflow-lite/
 .idea/
 .kotlin/
 
-# README (user will create final version later)
-README.md
+# Docs folder (published separately)
+docs/
