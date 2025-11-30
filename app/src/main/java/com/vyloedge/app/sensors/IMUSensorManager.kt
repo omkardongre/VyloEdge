@@ -110,7 +110,7 @@ class IMUSensorManager(context: Context) : SensorEventListener {
     }
     
     /**
-     * Get current sensor window for classification
+     * Get current sensor window for activity classification
      * Returns null if not enough data collected yet
      */
     fun getSensorWindow(): IMUWindow? {
@@ -137,6 +137,53 @@ class IMUSensorManager(context: Context) : SensorEventListener {
             features = features,
             sampleCount = SAMPLES_PER_WINDOW,
             windowSizeMs = WINDOW_SIZE_MS
+        )
+    }
+    
+    /**
+     * Get sensor window for gesture recognition (3-axis accelerometer only)
+     * 
+     * Edge Impulse gesture model specs:
+     * - 125 samples at 62.5Hz = 2000ms window
+     * - 3 axes (accX, accY, accZ)
+     * - Total features: 125 * 3 = 375
+     * 
+     * Since we sample at 50Hz, we need to interpolate/resample
+     * 50Hz * 2s = 100 samples, but model expects 125 samples
+     * We'll use 100 samples from 2 seconds and let the classifier adapt
+     */
+    fun getGestureWindow(): IMUWindow? {
+        // Model expects 125 samples, but at 50Hz we get ~100 samples in 2 seconds
+        // Use 100 samples and the classifier will pad if needed
+        val gestureWindowSamples = 125  // Match model expectation
+        val gestureWindowMs = 2000
+        val actualSamplesNeeded = 100   // What we can provide at 50Hz
+        
+        if (accelBuffer.size < actualSamplesNeeded) {
+            return null
+        }
+        
+        // Take last 100 samples (2 seconds at 50Hz)
+        val accelData = accelBuffer.takeLast(actualSamplesNeeded)
+        
+        // Create feature array with 3-axis accelerometer data only
+        // Interpolate to 125 samples to match model expectation
+        val features = FloatArray(gestureWindowSamples * 3)
+        
+        for (i in 0 until gestureWindowSamples) {
+            // Map index from 125 samples to 100 samples
+            val srcIndex = (i * (actualSamplesNeeded - 1)) / (gestureWindowSamples - 1)
+            val safeIndex = srcIndex.coerceIn(0, accelData.size - 1)
+            
+            features[i * 3 + 0] = accelData[safeIndex][0] // accel_x
+            features[i * 3 + 1] = accelData[safeIndex][1] // accel_y
+            features[i * 3 + 2] = accelData[safeIndex][2] // accel_z
+        }
+        
+        return IMUWindow(
+            features = features,
+            sampleCount = gestureWindowSamples,
+            windowSizeMs = gestureWindowMs
         )
     }
     

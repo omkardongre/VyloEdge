@@ -204,3 +204,68 @@ target_link_libraries(vyloedge_acoustic
         XNNPACK
         cpuinfo
         pthreadpool)
+
+# =============================================================================
+# GESTURE RECOGNITION LIBRARY (Model 4)
+# =============================================================================
+
+project("vyloedge_gesture")
+
+set(GESTURE_SDK_FOLDER gesture-model/edge-impulse-sdk)
+
+link_directories(${CMAKE_SOURCE_DIR}/tflite/android64)
+
+# Create gesture classifier library
+add_library(vyloedge_gesture SHARED
+        gesture-classifier.cpp)
+
+# Gesture model specific compile definitions (isolated from other models)
+target_compile_definitions(vyloedge_gesture PRIVATE
+    -DEI_CLASSIFIER_ENABLE_DETECTION_POSTPROCESS_OP=1
+    -DEI_CLASSIFIER_USE_FULL_TFLITE=1
+    -DNDEBUG
+)
+
+target_include_directories(vyloedge_gesture PRIVATE
+        gesture-model
+        .
+)
+
+# Collect C source files from Gesture Model SDK
+file(GLOB GESTURE_C_SOURCE_FILES
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/CMSIS/DSP/Source/TransformFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/CMSIS/DSP/Source/CommonTables/*.c"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/CMSIS/DSP/Source/BasicMathFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/CMSIS/DSP/Source/ComplexMathFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/CMSIS/DSP/Source/FastMathFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/CMSIS/DSP/Source/SupportFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/CMSIS/DSP/Source/MatrixFunctions/*.c"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/CMSIS/DSP/Source/StatisticsFunctions/*.c"
+)
+
+# Collect C++ source files from Gesture Model SDK
+file(GLOB GESTURE_CPP_SOURCE_FILES
+        "${CMAKE_SOURCE_DIR}/gesture-model/tflite-model/*.cpp"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/dsp/kissfft/*.cpp"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/dsp/dct/*.cpp"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/dsp/memory.cpp"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/porting/posix/*.c*"
+        "${CMAKE_SOURCE_DIR}/gesture-model/edge-impulse-sdk/porting/mingw32/*.c*"
+)
+
+LIST(APPEND GESTURE_CPP_SOURCE_FILES "${GESTURE_SDK_FOLDER}/tensorflow/lite/c/common.c")
+
+target_sources(vyloedge_gesture PRIVATE ${GESTURE_C_SOURCE_FILES} ${GESTURE_CPP_SOURCE_FILES})
+
+# Link TensorFlow Lite for gesture classifier
+target_link_libraries(vyloedge_gesture
+        android
+        log
+        tensorflow-lite
+        farmhash
+        fft2d_fftsg
+        fft2d_fftsg2d
+        ruy
+        XNNPACK
+        cpuinfo
+        pthreadpool)
