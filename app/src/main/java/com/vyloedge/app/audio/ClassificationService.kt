@@ -17,9 +17,14 @@ class ClassificationService(private val context: Context) {
     
     companion object {
         private const val TAG = "ClassificationService"
-        private const val CONFIDENCE_THRESHOLD = 0.25f  // 25% minimum confidence (lowered for ambient sounds)
-        private const val CLASSIFICATION_INTERVAL_MS = 1000L  // Classify every 1 second
+        private const val CONFIDENCE_THRESHOLD = 0.70f  // 70% for most sounds
+        private const val CLASSIFICATION_INTERVAL_MS = 1500L  // Classify every 1.5 seconds
+        private const val SOUND_CLEAR_AFTER_MS = 3000L  // Clear sound from UI after 3 seconds of no detection
+        
+        // Filter out sounds that cause too many false positives
+        private val FILTERED_SOUNDS = setOf("cough")
     }
+    
     
     private val audioCaptureManager = AudioCaptureManager(context)
     private val classifier = EdgeImpulseClassifier()
@@ -32,6 +37,8 @@ class ClassificationService(private val context: Context) {
     
     private val _lastResult = MutableStateFlow<ClassificationResult?>(null)
     val lastResult: StateFlow<ClassificationResult?> = _lastResult.asStateFlow()
+    
+    private var lastDetectionTime = 0L
     
     /**
      * Initialize the service
@@ -50,9 +57,10 @@ class ClassificationService(private val context: Context) {
     /**
      * Start continuous classification
      * 
-     * @param onResult Callback for classification results
+     * @param onResult Callback for classification results (label, confidence)
+     * @param onClear Callback when no sound detected for a while (to clear UI)
      */
-    fun start(onResult: (String, Float) -> Unit) {
+    fun start(onResult: (String, Float) -> Unit, onClear: (() -> Unit)? = null) {
         if (_isRunning.value) {
             Log.w(TAG, "Classification already running")
             return
@@ -93,11 +101,18 @@ class ClassificationService(private val context: Context) {
                         }
                         
                         // Emit result if confidence is above threshold
-                        if (topResult.score >= CONFIDENCE_THRESHOLD) {
+                        val labelLower = topResult.label.lowercase()
+                        
+                        // Skip filtered sounds (too many false positives)
+                        if (labelLower in FILTERED_SOUNDS) {
+                            Log.d(TAG, "Filtered sound: $labelLower")
+                        } else if (topResult.score >= CONFIDENCE_THRESHOLD) {
+                            val currentTime = System.currentTimeMillis()
+                            lastDetectionTime = currentTime
                             _lastResult.value = ClassificationResult(
                                 label = topResult.label,
                                 confidence = topResult.score,
-                                timestamp = System.currentTimeMillis()
+                                timestamp = lastDetectionTime
                             )
                             
                             // Callback on main thread
@@ -107,6 +122,16 @@ class ClassificationService(private val context: Context) {
                             
                             Log.i(TAG, "🔊 Detected: ${topResult.label} (${(topResult.score * 100).toInt()}%)")
                         } else {
+                            // Check if we should clear stale detection
+                            val timeSinceLastDetection = System.currentTimeMillis() - lastDetectionTime
+                            if (lastDetectionTime > 0 && timeSinceLastDetection > SOUND_CLEAR_AFTER_MS) {
+                                _lastResult.value = null
+                                withContext(Dispatchers.Main) {
+                                    onClear?.invoke()
+                                }
+                                Log.d(TAG, "Cleared stale sound detection")
+                                lastDetectionTime = 0  // Reset to prevent repeated clears
+                            }
                             Log.d(TAG, "Below threshold: ${topResult.label} (${(topResult.score * 100).toInt()}%)")
                         }
                     }

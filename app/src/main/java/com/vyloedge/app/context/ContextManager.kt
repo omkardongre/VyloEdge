@@ -35,6 +35,26 @@ class ContextManager(private val context: Context) {
     }
     
     /**
+     * Add a single sound to recent sounds
+     */
+    fun addSound(sound: String) {
+        val current = _currentContext.value.recentSounds.toMutableList()
+        current.add(sound)
+        _currentContext.value = _currentContext.value.copy(
+            recentSounds = current.takeLast(3)
+        )
+    }
+    
+    /**
+     * Clear recent sounds (when no sound detected for a while)
+     */
+    fun clearSounds() {
+        _currentContext.value = _currentContext.value.copy(
+            recentSounds = emptyList()
+        )
+    }
+    
+    /**
      * Update visible objects (from VisionViewModel)
      */
     fun updateVisibleObjects(objects: List<String>) {
