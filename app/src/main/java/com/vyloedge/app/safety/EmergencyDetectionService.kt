@@ -7,11 +7,12 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.ActivityCompat
-import com.vyloedge.app.ml.EdgeImpulseGestureClassifier
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -208,11 +209,12 @@ class EmergencyDetectionService(private val context: Context) {
      * Cancel emergency (user is OK)
      */
     fun cancelEmergency() {
-        Log.i(TAG, "Emergency cancelled by user")
+        Log.i(TAG, "🛑 Emergency cancelled by user - current state: ${_emergencyState.value}")
         emergencyJob?.cancel()
         emergencyJob = null
         _emergencyState.value = EmergencyState.Normal
         _countdownSeconds.value = 0
+        Log.i(TAG, "🛑 Emergency state reset to Normal")
     }
     
     /**
@@ -220,6 +222,7 @@ class EmergencyDetectionService(private val context: Context) {
      */
     private suspend fun executeEmergencyResponse(type: EmergencyType, description: String) {
         _emergencyState.value = EmergencyState.Responding(type, description)
+        Log.i(TAG, "🚨 Executing emergency response for: ${type.displayName}")
         
         // Get current location
         val location = getCurrentLocation()
@@ -229,21 +232,26 @@ class EmergencyDetectionService(private val context: Context) {
             "Location unavailable"
         }
         
-        // Send SMS to emergency contacts
-        val message = buildEmergencyMessage(type, description, locationString)
-        
         withContext(Dispatchers.Main) {
-            for (contact in emergencyContacts) {
-                sendEmergencySMS(contact.phone, message)
-            }
-            
-            // If no contacts configured, show emergency call dialog
-            if (emergencyContacts.isEmpty()) {
-                Log.w(TAG, "No emergency contacts configured")
+            if (emergencyContacts.isNotEmpty()) {
+                // Send SMS to emergency contacts
+                val message = buildEmergencyMessage(type, description, locationString)
+                for (contact in emergencyContacts) {
+                    sendEmergencySMS(contact.phone, message)
+                }
+                Log.i(TAG, "Emergency SMS sent to ${emergencyContacts.size} contacts")
+            } else {
+                // No contacts configured - dial emergency number
+                Log.w(TAG, "No emergency contacts configured - dialing emergency number")
+                dialEmergencyNumber()
             }
         }
         
         _emergencyState.value = EmergencyState.ResponseSent(type, description)
+        
+        // Auto-reset to normal after 5 seconds
+        delay(5000)
+        _emergencyState.value = EmergencyState.Normal
     }
     
     private fun buildEmergencyMessage(
@@ -278,6 +286,25 @@ This is an automated emergency alert. Please check on this person immediately.
         }
     }
     
+    /**
+     * Dial emergency number (opens phone dialer with emergency number)
+     */
+    private fun dialEmergencyNumber() {
+        try {
+            // Use ACTION_DIAL to open dialer (user must press call button)
+            // This is safer than ACTION_CALL which requires CALL_PHONE permission
+            val emergencyNumber = "112"  // International emergency number
+            val intent = Intent(Intent.ACTION_DIAL).apply {
+                data = Uri.parse("tel:$emergencyNumber")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            context.startActivity(intent)
+            Log.i(TAG, "📞 Emergency dialer opened with number: $emergencyNumber")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to open emergency dialer", e)
+        }
+    }
+    
     private fun getCurrentLocation(): Location? {
         if (ActivityCompat.checkSelfPermission(
                 context,
@@ -293,9 +320,25 @@ This is an automated emergency alert. Please check on this person immediately.
     }
     
     private fun vibrateEmergencyAlert() {
-        val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-        val pattern = longArrayOf(0, 500, 200, 500, 200, 500) // SOS pattern
-        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+        try {
+            val vibrator: Vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vibratorManager.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            
+            if (vibrator.hasVibrator()) {
+                val pattern = longArrayOf(0, 500, 200, 500, 200, 500) // SOS pattern
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                Log.d(TAG, "Emergency vibration triggered")
+            } else {
+                Log.w(TAG, "Device does not have vibrator")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Emergency vibration failed: ${e.message}")
+        }
     }
     
     fun release() {
