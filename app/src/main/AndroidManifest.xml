@@ -11,6 +11,9 @@
     <!-- Audio permission for voice commands (future) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     
+    <!-- Vibration permission for accessibility alerts -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    
     <!-- Function calling permissions -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />

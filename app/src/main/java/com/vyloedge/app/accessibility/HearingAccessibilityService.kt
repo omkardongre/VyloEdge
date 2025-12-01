@@ -1,8 +1,10 @@
 package com.vyloedge.app.accessibility
 
 import android.content.Context
+import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Log
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,7 +58,15 @@ class HearingAccessibilityService(private val context: Context) {
     }
     
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-    private val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+    
+    // Get vibrator using modern API for Android 12+
+    private val vibrator: Vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+        vibratorManager.defaultVibrator
+    } else {
+        @Suppress("DEPRECATION")
+        context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+    }
     
     private val _isEnabled = MutableStateFlow(false)
     val isEnabled: StateFlow<Boolean> = _isEnabled.asStateFlow()
@@ -99,7 +109,7 @@ class HearingAccessibilityService(private val context: Context) {
      */
     fun processAudioClassification(label: String, confidence: Float) {
         if (!_isEnabled.value) return
-        if (confidence < 0.6f) return
+        if (confidence < 0.75f) return  // Match ClassificationService threshold
         
         val currentTime = System.currentTimeMillis()
         val normalizedLabel = label.lowercase().replace(" ", "_")
@@ -169,32 +179,44 @@ class HearingAccessibilityService(private val context: Context) {
      * Trigger urgent alert (high priority sounds)
      */
     private fun triggerUrgentAlert(alert: SoundAlert) {
-        if (vibrationEnabled) {
+        Log.w(TAG, "🚨 URGENT SOUND: ${alert.displayName}")
+        
+        if (vibrationEnabled && vibrator.hasVibrator()) {
             val pattern = when {
                 alert.sound.contains("doorbell") -> VIBRATION_PATTERNS["doorbell"]
                 alert.sound.contains("baby") -> VIBRATION_PATTERNS["baby_cry"]
                 else -> VIBRATION_PATTERNS["urgent"]
             }
             pattern?.let {
-                vibrator.vibrate(VibrationEffect.createWaveform(it, -1))
+                try {
+                    vibrator.vibrate(VibrationEffect.createWaveform(it, -1))
+                    Log.d(TAG, "Vibration triggered for ${alert.sound}")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Vibration failed: ${e.message}")
+                }
             }
+        } else {
+            Log.w(TAG, "Vibration disabled or not available")
         }
-        
-        Log.w(TAG, "🚨 URGENT SOUND: ${alert.displayName}")
     }
     
     /**
      * Trigger informational alert
      */
     private fun triggerInfoAlert(alert: SoundAlert) {
-        if (vibrationEnabled) {
+        if (vibrationEnabled && vibrator.hasVibrator()) {
             val pattern = when {
                 alert.sound.contains("phone") -> VIBRATION_PATTERNS["phone"]
                 alert.sound.contains("speech") -> VIBRATION_PATTERNS["speech"]
                 else -> VIBRATION_PATTERNS["info"]
             }
             pattern?.let {
-                vibrator.vibrate(VibrationEffect.createWaveform(it, -1))
+                try {
+                    vibrator.vibrate(VibrationEffect.createWaveform(it, -1))
+                    Log.d(TAG, "Info vibration triggered for ${alert.sound}")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Info vibration failed: ${e.message}")
+                }
             }
         }
     }

@@ -2,40 +2,38 @@
 
 > **Edge AI Contest by Edge Impulse - Submission**
 
-An Android AI assistant that combines **4 Edge Impulse ML models** with on-device LLM for context-aware, privacy-first assistance. All processing happens locally - no cloud required.
+An Android AI assistant that combines **4 Edge Impulse ML models** with an on-device LLM for context-aware, privacy-first assistance. All processing happens locally - no cloud required.
 
 ## Problem Statement
 
-- People with **hearing impairments** miss critical audio cues (doorbells, alarms, baby cries)
-- **Elderly individuals** living alone face safety risks from falls and emergencies
-- **Health monitoring** often requires expensive dedicated devices
 - Existing AI assistants require **constant internet** and send data to cloud servers
+- People with **hearing impairments** miss critical audio cues (doorbells, alarms, baby cries)
+- No single app combines **audio awareness, activity context, and intelligent assistance**
 
 ## Solution
 
 VyloEdge addresses these challenges with:
 
 1. **4 Edge Impulse models** for audio, activity, environment, and gesture recognition
-2. **On-device LLM** for intelligent, context-aware responses
-3. **100% offline operation** - no cloud, no data collection
-4. **Safety features** - fall detection, emergency alerts, cough tracking
+2. **On-device LLM** (Qwen 2.5) for intelligent, context-aware responses
+3. **100% offline operation** - complete privacy, no data collection
+4. **Accessibility features** - visual/vibration alerts for detected sounds
 
 ## Features
 
 ### Edge Impulse Models (4 Custom-Trained)
 
-| Model                    | Classes | Accuracy | Purpose                    |
-| ------------------------ | ------- | -------- | -------------------------- |
-| **Audio Events**         | 7       | 84.79%   | Sound detection            |
-| **Activity Recognition** | 4       | ~80%     | Motion detection           |
-| **Acoustic Scenes**      | 5       | ~75%     | Environment classification |
-| **Gesture Control**      | 6       | ~85%     | Hands-free control         |
+| Model                    | Classes | Test Accuracy | Purpose                    |
+| ------------------------ | ------- | ------------- | -------------------------- |
+| **Audio Events**         | 7       | 90.8%         | Sound detection            |
+| **Activity Recognition** | 6       | 85.21%        | Motion detection           |
+| **Acoustic Scenes**      | 5       | 77.1%         | Environment classification |
+| **Gesture Control**      | 6       | 94.41%        | Hands-free control         |
 
 ### Audio Classification (7 Classes)
 
 - **Safety**: alarm, glass_breaking, siren
 - **Accessibility**: doorbell, baby_cry, speech
-- **Health**: cough
 
 ### Core Features
 
@@ -48,9 +46,8 @@ VyloEdge addresses these challenges with:
 
 ### Safety & Accessibility
 
-- **Emergency Detection** - fall detection + distress sounds
+- **Emergency Detection** - distress sound detection (alarm, siren, glass breaking)
 - **Hearing Accessibility** - visual/vibration alerts for sounds
-- **Health Monitoring** - cough tracking
 
 ## Technical Stack
 
@@ -77,12 +74,15 @@ VyloEdge addresses these challenges with:
 
 ## Datasets
 
-| Dataset      | Classes                                   | License      |
-| ------------ | ----------------------------------------- | ------------ |
-| ESC-50       | alarm, baby_cry, doorbell, glass_breaking | CC-BY-NC 3.0 |
-| UrbanSound8K | siren                                     | CC-BY-NC 3.0 |
-| LibriSpeech  | speech                                    | CC-BY 4.0    |
-| COUGHVID     | cough                                     | CC-BY 4.0    |
+| Dataset                  | Classes                         | License      |
+| ------------------------ | ------------------------------- | ------------ |
+| ESC-50                   | alarm, doorbell, glass_breaking | CC-BY-NC 3.0 |
+| UrbanSound8K             | siren                           | CC-BY-NC 3.0 |
+| LibriSpeech              | speech                          | CC-BY 4.0    |
+| COUGHVID                 | cough                           | CC-BY 4.0    |
+| Donate-a-Cry             | baby_cry                        | Public       |
+| UCI HAR                  | activity recognition            | Public       |
+| TUT Acoustic Scenes 2017 | acoustic scene classification   | CC-BY 4.0    |
 
 ## Project Structure
 
@@ -100,7 +100,6 @@ app/src/main/
 │   ├── functions/      # Device control
 │   ├── safety/         # Emergency detection
 │   ├── accessibility/  # Hearing/visual aids
-│   ├── health/         # Cough monitoring
 │   └── ui/             # Jetpack Compose UI
 └── cpp/
     ├── audio-classifier.cpp      # Audio model JNI
@@ -114,10 +113,10 @@ app/src/main/
 
 ### Dataset Preparation
 
-1. **Audio Model**: Combined ESC-50, UrbanSound8K, LibriSpeech, COUGHVID datasets
-2. **Activity Model**: Self-collected IMU data for walking, running, sitting, standing
+1. **Audio Model**: Combined ESC-50, UrbanSound8K, LibriSpeech, COUGHVID, Donate-a-Cry datasets
+2. **Activity Model**: UCI Human Activity Recognition dataset (6 classes)
 3. **Acoustic Model**: Environmental audio recordings
-4. **Gesture Model**: Self-collected accelerometer patterns
+4. **Gesture Model**: Based on Edge Impulse example, enhanced with custom data
 
 ### Model Training (Edge Impulse Studio)
 
@@ -161,11 +160,13 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 ## Credits
 
-**Datasets**: ESC-50, UrbanSound8K (CC-BY-NC 3.0), LibriSpeech, COUGHVID (CC-BY 4.0)
+**Datasets**: ESC-50, UrbanSound8K (CC-BY-NC 3.0), LibriSpeech, COUGHVID (CC-BY 4.0), Donate-a-Cry Corpus, UCI HAR Dataset, TUT Acoustic Scenes 2017
 
 **Libraries**: Edge Impulse, MediaPipe, TensorFlow Lite, Vosk (Alpha Cephei), ObjectBox
 
 **LLM**: Qwen 2.5 (Alibaba) via MediaPipe LiteRT
+
+**Gesture Model**: Based on Edge Impulse gesture recognition example, enhanced with custom data
 
 ## License
 
