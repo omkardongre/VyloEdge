@@ -47,6 +47,10 @@ class ProactiveAssistant(private val context: Context) {
     // Pattern learning (simplified)
     private val activityPatterns = mutableMapOf<String, MutableList<Long>>()
     
+    // Track dismissed suggestions to prevent re-showing
+    private val dismissedSuggestions = mutableMapOf<String, Long>()
+    private val dismissCooldownMs = 30 * 60 * 1000L  // 30 minutes cooldown after dismiss
+    
     /**
      * Update context from all sensors
      */
@@ -187,6 +191,11 @@ class ProactiveAssistant(private val context: Context) {
         }
         
         suggestion?.let {
+            // Check if this suggestion is on cooldown (was dismissed recently)
+            if (isOnCooldown(it.action)) {
+                Log.d(TAG, "Suggestion ${it.action} is on cooldown, skipping")
+                return
+            }
             _currentSuggestion.value = it
             Log.i(TAG, "Proactive suggestion: ${it.title}")
         }
@@ -213,10 +222,25 @@ class ProactiveAssistant(private val context: Context) {
     }
     
     /**
-     * Dismiss current suggestion
+     * Dismiss current suggestion and add to cooldown
      */
     fun dismissSuggestion() {
+        val current = _currentSuggestion.value
+        if (current != null) {
+            // Track dismissed suggestion to prevent re-showing
+            dismissedSuggestions[current.action] = System.currentTimeMillis()
+            Log.i(TAG, "Dismissed suggestion: ${current.action}, cooldown for 30 minutes")
+        }
         _currentSuggestion.value = null
+    }
+    
+    /**
+     * Check if a suggestion action is on cooldown
+     */
+    private fun isOnCooldown(action: String): Boolean {
+        val dismissTime = dismissedSuggestions[action] ?: return false
+        val elapsed = System.currentTimeMillis() - dismissTime
+        return elapsed < dismissCooldownMs
     }
     
     /**

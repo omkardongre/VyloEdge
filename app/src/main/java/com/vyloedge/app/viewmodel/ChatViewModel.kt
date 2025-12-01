@@ -32,7 +32,6 @@ import com.vyloedge.app.accessibility.VisualAccessibilityService
 import com.vyloedge.app.accessibility.AccessibilityMode
 import com.vyloedge.app.accessibility.DetectedObject
 import com.vyloedge.app.accessibility.HearingAccessibilityService
-import com.vyloedge.app.health.HealthMonitoringService
 import android.net.Uri
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -141,11 +140,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val hearingAccessibility = HearingAccessibilityService(application)
     val isHearingAccessibilityEnabled: StateFlow<Boolean> = hearingAccessibility.isEnabled
     val currentSoundAlert = hearingAccessibility.currentSound
-    
-    // Health Monitoring Service
-    private val healthMonitoring = HealthMonitoringService(application)
-    val dailyHealthSummary = healthMonitoring.dailySummary
-    val sedentaryAlert = healthMonitoring.sedentaryAlert
     
     // Generation cancellation and tracking
     private var currentGenerationJob: kotlinx.coroutines.Job? = null
@@ -355,9 +349,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _isListening.value = true
         // REMOVED: Chat message spam
         
-        classificationService.start { label, confidence ->
-            onAudioEventDetected(label, confidence)
+        // Auto-enable hearing accessibility and emergency detection when audio starts
+        if (!hearingAccessibility.isEnabled.value) {
+            hearingAccessibility.setEnabled(true)
+            Log.i(TAG, "Auto-enabled hearing accessibility with audio")
         }
+        if (!emergencyService.isEnabled.value) {
+            emergencyService.setEnabled(true)
+            Log.i(TAG, "Auto-enabled emergency detection with audio")
+        }
+        
+        classificationService.start(
+            onResult = { label, confidence ->
+                onAudioEventDetected(label, confidence)
+            },
+            onClear = {
+                // Clear stale sound from context when no detection for a while
+                contextManager.clearSounds()
+                Log.d(TAG, "Cleared stale audio from context")
+            }
+        )
     }
     
     /**
@@ -368,6 +379,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         
         _isListening.value = false
         classificationService.stop()
+        contextManager.clearSounds()  // Clear sounds when stopping
         // REMOVED: Chat message spam
     }
     
@@ -815,11 +827,6 @@ $basePrompt
         // Feed to hearing accessibility (sound alerts)
         hearingAccessibility.processAudioClassification(eventName, confidence)
         
-        // Feed cough detection to health monitoring
-        if (eventName.lowercase() == "cough") {
-            healthMonitoring.processCoughDetection(true, confidence)
-        }
-        
         // Update proactive context
         updateProactiveContext()
     }
@@ -856,9 +863,6 @@ $basePrompt
     private fun onActivityDetected(activity: String, confidence: Float) {
         contextManager.updateActivity(activity)
         // No chat message - shown in Context Status Bar only
-        
-        // Feed to health monitoring
-        healthMonitoring.processActivity(activity, confidence)
         
         // Update proactive context
         updateProactiveContext()
@@ -1199,8 +1203,9 @@ $basePrompt
      * Cancel emergency alert
      */
     fun cancelEmergency() {
+        Log.i(TAG, "🛑 cancelEmergency() called from UI")
         emergencyService.cancelEmergency()
-        Log.i(TAG, "Emergency cancelled by user")
+        Log.i(TAG, "🛑 Emergency cancelled by user")
     }
     
     /**
@@ -1253,33 +1258,6 @@ $basePrompt
         Log.i(TAG, "Hearing accessibility ${if (newState) "enabled" else "disabled"}")
     }
     
-    // ==================== Health Monitoring Functions ====================
-    
-    /**
-     * Toggle health monitoring
-     */
-    fun toggleHealthMonitoring() {
-        val newState = !healthMonitoring.isEnabled.value
-        healthMonitoring.setEnabled(newState)
-        Log.i(TAG, "Health monitoring ${if (newState) "enabled" else "disabled"}")
-    }
-    
-    /**
-     * Dismiss sedentary alert
-     */
-    fun dismissSedentaryAlert() {
-        healthMonitoring.dismissSedentaryAlert()
-    }
-    
-    /**
-     * Get health insights from LLM
-     */
-    suspend fun getHealthInsights(): String {
-        return healthMonitoring.getHealthInsights { prompt ->
-            gemmaService.generateResponse(prompt).toString()
-        }
-    }
-    
     override fun onCleared() {
         super.onCleared()
         // Cancel any ongoing generation
@@ -1296,6 +1274,5 @@ $basePrompt
         emergencyService.release()
         visualAccessibility.release()
         hearingAccessibility.release()
-        healthMonitoring.release()
     }
 }
