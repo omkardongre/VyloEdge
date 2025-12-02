@@ -35,6 +35,8 @@ VyloEdge addresses these challenges with:
 - **Safety**: alarm, glass_breaking, siren
 - **Accessibility**: doorbell, baby_cry, speech
 
+_Note: Model trained on 7 classes, but cough is filtered in app due to high false positive rate._
+
 ### Core Features
 
 - **On-device LLM** (Qwen 2.5 via MediaPipe) - conversational AI
