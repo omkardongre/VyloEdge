@@ -34,7 +34,11 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +79,7 @@ import com.vyloedge.app.accessibility.SoundType
 fun ChatScreen(
     chatViewModel: ChatViewModel = viewModel(),
     visionViewModel: VisionViewModel = viewModel(),
+    onNavigateToPerformance: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val messages by chatViewModel.messages.collectAsState()
@@ -128,6 +133,8 @@ fun ChatScreen(
     var showCameraPreview by remember { mutableStateOf(false) }
     // Track if documents screen is shown
     var showDocumentsScreen by remember { mutableStateOf(false) }
+    // Track overflow menu state
+    var showOverflowMenu by remember { mutableStateOf(false) }
     
     // Update chat context when objects detected
     LaunchedEffect(detectedObjects) {
@@ -188,7 +195,10 @@ fun ChatScreen(
         // Top App Bar
         TopAppBar(
             title = {
-                Text("VyloEdge")
+                Text(
+                    text = "VyloEdge",
+                    maxLines = 1
+                )
             },
             actions = {
                 // Camera button
@@ -282,35 +292,74 @@ fun ChatScreen(
                     )
                 }
                 
-                // TTS toggle button
-                IconButton(
-                    onClick = { 
-                        if (isTtsSpeaking) {
-                            chatViewModel.stopTts()
-                        } else {
-                            chatViewModel.toggleTts()
+                // Overflow menu for less-used options
+                Box {
+                    IconButton(onClick = { showOverflowMenu = true }) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "More options",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false }
+                    ) {
+                        // TTS toggle
+                        DropdownMenuItem(
+                            text = { 
+                                Text(if (isTtsEnabled) "Disable Voice Output" else "Enable Voice Output")
+                            },
+                            onClick = { 
+                                if (isTtsSpeaking) {
+                                    chatViewModel.stopTts()
+                                } else {
+                                    chatViewModel.toggleTts()
+                                }
+                                showOverflowMenu = false
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isTtsEnabled) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+                                    contentDescription = null,
+                                    tint = if (isTtsEnabled) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        )
+                        
+                        // Documents
+                        DropdownMenuItem(
+                            text = { Text("Documents") },
+                            onClick = { 
+                                showDocumentsScreen = true
+                                showOverflowMenu = false
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Description,
+                                    contentDescription = null
+                                )
+                            }
+                        )
+                        
+                        // Performance Dashboard
+                        if (onNavigateToPerformance != null) {
+                            DropdownMenuItem(
+                                text = { Text("Performance") },
+                                onClick = { 
+                                    onNavigateToPerformance()
+                                    showOverflowMenu = false
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Speed,
+                                        contentDescription = null
+                                    )
+                                }
+                            )
                         }
                     }
-                ) {
-                    Icon(
-                        imageVector = if (isTtsEnabled) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
-                        contentDescription = if (isTtsEnabled) "Disable voice output" else "Enable voice output",
-                        tint = if (isTtsEnabled) 
-                            MaterialTheme.colorScheme.tertiary 
-                        else 
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-                
-                // Documents button (RAG)
-                IconButton(
-                    onClick = { showDocumentsScreen = true }
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Description,
-                        contentDescription = "Documents",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(

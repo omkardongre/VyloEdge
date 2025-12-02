@@ -65,6 +65,9 @@ class PerformanceMonitor(private val context: Context) {
     private val latencyHistory = mutableMapOf<String, MutableList<Float>>()
     private val maxHistorySize = 10
     
+    // Track when each model was last updated (for auto-clear of one-shot models like LLM)
+    private val latencyTimestamps = mutableMapOf<String, Long>()
+    
     /**
      * Start continuous performance monitoring
      */
@@ -77,6 +80,7 @@ class PerformanceMonitor(private val context: Context) {
             
             while (isActive && _isMonitoring.value) {
                 updateSnapshot()
+                clearStaleLatencies()
                 delay(UPDATE_INTERVAL_MS)
             }
         }
@@ -166,7 +170,28 @@ class PerformanceMonitor(private val context: Context) {
         updated[modelName] = avgLatency
         _snapshot.value = _snapshot.value.copy(modelLatencies = updated)
         
+        // Track timestamp for auto-clear
+        latencyTimestamps[modelName] = System.currentTimeMillis()
+        
         Log.d(TAG, "Recorded latency for $modelName: ${latencyMs}ms (avg: ${avgLatency}ms)")
+    }
+    
+    /**
+     * Clear stale latencies for one-shot models (like LLM)
+     * LLM latency auto-clears after 30 seconds of inactivity
+     */
+    private fun clearStaleLatencies() {
+        val now = System.currentTimeMillis()
+        val staleThresholdMs = 30_000L  // 30 seconds
+        
+        val staleModels = latencyTimestamps.filter { (model, timestamp) ->
+            // Only auto-clear LLM, not continuous Edge Impulse models
+            model.contains("LLM", ignoreCase = true) && (now - timestamp > staleThresholdMs)
+        }.keys
+        
+        staleModels.forEach { model ->
+            clearModelLatency(model)
+        }
     }
     
     /**
@@ -249,6 +274,7 @@ class PerformanceMonitor(private val context: Context) {
      */
     fun clearModelLatency(modelName: String) {
         latencyHistory.remove(modelName)
+        latencyTimestamps.remove(modelName)
         val updated = _snapshot.value.modelLatencies.toMutableMap()
         updated.remove(modelName)
         _snapshot.value = _snapshot.value.copy(modelLatencies = updated)
