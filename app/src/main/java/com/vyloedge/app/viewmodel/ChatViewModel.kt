@@ -24,6 +24,8 @@ import com.vyloedge.app.functions.LLMResponse
 import com.vyloedge.app.sensors.GestureRecognitionService
 import com.vyloedge.app.gesture.GestureActionMapper
 import com.vyloedge.app.tts.TextToSpeechService
+import com.vyloedge.app.intelligence.ContextFusionEngine
+import com.vyloedge.app.intelligence.FusedContext
 import com.vyloedge.app.intelligence.ProactiveAssistant
 import com.vyloedge.app.intelligence.ProactiveSuggestion
 import com.vyloedge.app.safety.EmergencyDetectionService
@@ -126,6 +128,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val proactiveAssistant = ProactiveAssistant(application)
     val currentSuggestion: StateFlow<ProactiveSuggestion?> = proactiveAssistant.currentSuggestion
     
+    // Context Fusion Engine (combines all Edge Impulse models)
+    private val contextFusionEngine = ContextFusionEngine(contextManager, proactiveAssistant)
+    val fusedContext: StateFlow<FusedContext?> = contextFusionEngine.fusedContext
+    
     // Emergency Detection Service (fall + distress)
     private val emergencyService = EmergencyDetectionService(application)
     val emergencyState: StateFlow<EmergencyState> = emergencyService.emergencyState
@@ -177,6 +183,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         
         // Start acoustic scene detection
         initializeAcousticSceneService()
+        
+        // Start context fusion engine
+        contextFusionEngine.start()
         
         // Initialize RAG system
         initializeRAG()
@@ -1270,6 +1279,7 @@ $basePrompt
         gemmaService.close()
         speechService.release()
         ttsService.release()
+        contextFusionEngine.stop()
         proactiveAssistant.release()
         emergencyService.release()
         visualAccessibility.release()

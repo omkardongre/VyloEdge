@@ -250,16 +250,16 @@ class ProactiveAssistant(private val context: Context) {
         Log.i(TAG, "Executing action: $action")
         
         return when (action) {
-            "morning_briefing" -> "Let me check today's weather and your schedule..."
-            "suggest_walk" -> "Set a reminder to take a 5-minute walking break."
-            "check_door" -> "Activating camera to show who's at the door."
-            "driving_mode" -> "Driving mode activated. I'll read important messages aloud."
+            "morning_briefing" -> "Good morning! Here's your daily briefing."
+            "suggest_walk" -> "Reminder set for a 5-minute walking break."
+            "check_door" -> "Doorbell detected. Someone is at the door."
+            "driving_mode" -> "Driving mode activated. Notifications will be read aloud."
             "meeting_mode" -> "Meeting mode activated. Notifications silenced."
-            "suggest_sleep" -> "Good night! I'll set your alarm for tomorrow."
-            "cooking_assistant" -> "What would you like to cook? I can help with recipes and timers."
-            "baby_alert" -> "Starting a timer. Let me know if you need anything."
-            "workout_music" -> "Playing your workout playlist."
-            else -> "Action completed."
+            "suggest_sleep" -> "Good night! Rest well."
+            "cooking_assistant" -> "What would you like to cook? I can help with recipes."
+            "baby_alert" -> "Baby needs attention. Timer started."
+            "workout_music" -> "Great job staying active!"
+            else -> "Got it."
         }
     }
     
