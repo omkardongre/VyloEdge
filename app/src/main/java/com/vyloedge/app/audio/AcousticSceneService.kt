@@ -2,6 +2,8 @@ package com.vyloedge.app.audio
 
 import android.content.Context
 import android.util.Log
+import com.vyloedge.app.VyloEdgeApplication
+import com.vyloedge.app.benchmark.PerformanceMonitor
 import com.vyloedge.app.ml.EdgeImpulseAcousticClassifier
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,13 @@ class AcousticSceneService(
     private val classifier = EdgeImpulseAcousticClassifier()
     private var classificationJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    
+    // Performance monitoring
+    private val performanceMonitor: PerformanceMonitor? = try {
+        (context.applicationContext as? VyloEdgeApplication)?.performanceMonitor
+    } catch (e: Exception) {
+        null
+    }
     
     // Current detected scene
     private val _currentScene = MutableStateFlow<SceneState>(SceneState.Unknown)
@@ -107,6 +116,8 @@ class AcousticSceneService(
         classificationJob = null
         _isRunning.value = false
         _currentScene.value = SceneState.Unknown
+        // Clear latency from dashboard when stopped
+        performanceMonitor?.clearModelLatency("Acoustic Scene")
     }
     
     /**
@@ -140,8 +151,13 @@ class AcousticSceneService(
             
             Log.d(TAG, "Captured ${audioData.size} samples for classification")
             
-            // Run classification
+            // Run classification with timing
+            val startTime = System.currentTimeMillis()
             val result = classifier.getTopSceneWithThreshold(audioData, MIN_CONFIDENCE)
+            val inferenceTime = System.currentTimeMillis() - startTime
+            
+            // Record latency for performance monitoring
+            performanceMonitor?.recordLatency("Acoustic Scene", inferenceTime.toFloat())
             
             val state = if (result != null) {
                 SceneState.Detected(

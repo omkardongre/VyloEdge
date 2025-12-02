@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
+import com.vyloedge.app.VyloEdgeApplication
+import com.vyloedge.app.benchmark.PerformanceMonitor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -26,6 +28,17 @@ class GemmaInferenceService(private val context: Context) {
     private var wasCancelledMidGeneration = false  // Track if last generation was cancelled
     private var sessionTurnCount = 0
     private var currentFuture: com.google.common.util.concurrent.ListenableFuture<String>? = null
+    
+    // Performance monitoring
+    private val performanceMonitor: PerformanceMonitor? = try {
+        (context.applicationContext as? VyloEdgeApplication)?.performanceMonitor
+    } catch (e: Exception) {
+        null
+    }
+    
+    // Token timing for per-token latency
+    private var tokenCount = 0
+    private var generationStartTime = 0L
     
     companion object {
         private const val TAG = "GemmaInferenceService"
@@ -151,6 +164,8 @@ class GemmaInferenceService(private val context: Context) {
         
         isGenerating = true
         isCancelled = false
+        tokenCount = 0
+        generationStartTime = System.currentTimeMillis()
         
         try {
             // CRITICAL: If previous generation was cancelled, we MUST reset session
@@ -200,6 +215,7 @@ class GemmaInferenceService(private val context: Context) {
             // Generate response with async callback that checks cancellation
             val futureResult = session.generateResponseAsync { partialResult, done ->
                 if (!isCancelled) {
+                    tokenCount++
                     onPartialResult(partialResult)
                 }
             }
@@ -214,6 +230,14 @@ class GemmaInferenceService(private val context: Context) {
             if (isCancelled) {
                 Log.d(TAG, "Generation was cancelled")
                 return ""
+            }
+            
+            // Record LLM performance metrics
+            val totalTime = System.currentTimeMillis() - generationStartTime
+            if (tokenCount > 0) {
+                // Record latency for performance monitoring (model-agnostic name)
+                performanceMonitor?.recordLatency("On-Device LLM", totalTime.toFloat())
+                Log.d(TAG, "LLM metrics: $tokenCount tokens in ${totalTime}ms")
             }
             
             Log.d(TAG, "Streaming complete (${response.length} chars), turn $sessionTurnCount")

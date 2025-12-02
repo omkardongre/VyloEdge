@@ -2,6 +2,9 @@ package com.vyloedge.app.audio
 
 import android.content.Context
 import android.util.Log
+import com.vyloedge.app.VyloEdgeApplication
+import com.vyloedge.app.benchmark.PerformanceMonitor
+import com.vyloedge.app.benchmark.ThermalManager
 import com.vyloedge.app.ml.EdgeImpulseClassifier
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,23 +14,33 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Background service for continuous audio classification
  * 
- * Captures audio, runs Edge Impulse inference, and emits results
+ * Captures audio, runs Edge Impulse inference, and emits results.
+ * Includes thermal-aware inference throttling and performance monitoring.
  */
 class ClassificationService(private val context: Context) {
     
     companion object {
         private const val TAG = "ClassificationService"
         private const val CONFIDENCE_THRESHOLD = 0.70f  // 70% for most sounds
-        private const val CLASSIFICATION_INTERVAL_MS = 1500L  // Classify every 1.5 seconds
-        private const val SOUND_CLEAR_AFTER_MS = 3000L  // Clear sound from UI after 3 seconds of no detection
+        private const val DEFAULT_INTERVAL_MS = 1500L  // Default classify interval
+        private const val SOUND_CLEAR_AFTER_MS = 3000L  // Clear sound from UI after 3 seconds
         
         // Filter out sounds that cause too many false positives
         private val FILTERED_SOUNDS = setOf("cough")
     }
     
-    
     private val audioCaptureManager = AudioCaptureManager(context)
     private val classifier = EdgeImpulseClassifier()
+    
+    // Performance monitoring
+    private val performanceMonitor: PerformanceMonitor? = try {
+        (context.applicationContext as? VyloEdgeApplication)?.performanceMonitor
+    } catch (e: Exception) {
+        Log.w(TAG, "PerformanceMonitor not available")
+        null
+    }
+    
+    private val thermalManager: ThermalManager? = performanceMonitor?.getThermalManager()
     
     private var classificationJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -79,17 +92,29 @@ class ClassificationService(private val context: Context) {
             
             while (isActive && _isRunning.value) {
                 try {
+                    // Check thermal state before inference
+                    if (thermalManager?.shouldRunInference() == false) {
+                        Log.w(TAG, "Inference paused due to thermal state")
+                        delay(thermalManager.getRecommendedIntervalMs())
+                        continue
+                    }
+                    
                     // Capture audio buffer
                     val audioData = audioCaptureManager.captureBuffer(sampleCount)
                     
                     if (audioData == null) {
                         Log.e(TAG, "Failed to capture audio")
-                        delay(CLASSIFICATION_INTERVAL_MS)
+                        delay(getClassificationInterval())
                         continue
                     }
                     
-                    // Run classification
+                    // Run classification with timing
+                    val startTime = System.currentTimeMillis()
                     val results = classifier.classify(audioData)
+                    val inferenceTime = System.currentTimeMillis() - startTime
+                    
+                    // Record latency for performance monitoring
+                    performanceMonitor?.recordLatency("Audio Events", inferenceTime.toFloat())
                     
                     if (results.isNotEmpty()) {
                         val topResult = results.first()  // Already sorted by confidence
@@ -112,7 +137,8 @@ class ClassificationService(private val context: Context) {
                             _lastResult.value = ClassificationResult(
                                 label = topResult.label,
                                 confidence = topResult.score,
-                                timestamp = lastDetectionTime
+                                timestamp = lastDetectionTime,
+                                inferenceTimeMs = inferenceTime
                             )
                             
                             // Callback on main thread
@@ -136,15 +162,15 @@ class ClassificationService(private val context: Context) {
                         }
                     }
                     
-                    // Small delay between classifications
-                    delay(CLASSIFICATION_INTERVAL_MS)
+                    // Thermal-aware delay between classifications
+                    delay(getClassificationInterval())
                     
                 } catch (e: CancellationException) {
                     // Job was cancelled, exit gracefully
                     break
                 } catch (e: Exception) {
                     Log.e(TAG, "Error during classification", e)
-                    delay(CLASSIFICATION_INTERVAL_MS)
+                    delay(getClassificationInterval())
                 }
             }
             
@@ -161,6 +187,8 @@ class ClassificationService(private val context: Context) {
         classificationJob?.cancel()
         classificationJob = null
         audioCaptureManager.stop()
+        // Clear latency from dashboard when stopped
+        performanceMonitor?.clearModelLatency("Audio Events")
     }
     
     /**
@@ -182,6 +210,13 @@ class ClassificationService(private val context: Context) {
      * Get audio classes
      */
     fun getLabels(): List<String> = classifier.getLabels()
+    
+    /**
+     * Get classification interval based on thermal state
+     */
+    private fun getClassificationInterval(): Long {
+        return thermalManager?.getRecommendedIntervalMs() ?: DEFAULT_INTERVAL_MS
+    }
 }
 
 /**
@@ -190,5 +225,6 @@ class ClassificationService(private val context: Context) {
 data class ClassificationResult(
     val label: String,
     val confidence: Float,
-    val timestamp: Long
+    val timestamp: Long,
+    val inferenceTimeMs: Long = 0
 )

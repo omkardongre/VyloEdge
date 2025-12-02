@@ -2,6 +2,8 @@ package com.vyloedge.app.sensors
 
 import android.content.Context
 import android.util.Log
+import com.vyloedge.app.VyloEdgeApplication
+import com.vyloedge.app.benchmark.PerformanceMonitor
 import com.vyloedge.app.ml.EdgeImpulseActivityClassifier
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +25,13 @@ class ActivityRecognitionService(private val context: Context) {
     
     private val imuManager = IMUSensorManager(context)
     private val classifier = EdgeImpulseActivityClassifier()
+    
+    // Performance monitoring
+    private val performanceMonitor: PerformanceMonitor? = try {
+        (context.applicationContext as? VyloEdgeApplication)?.performanceMonitor
+    } catch (e: Exception) {
+        null
+    }
     
     private var recognitionJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -75,8 +84,13 @@ class ActivityRecognitionService(private val context: Context) {
                         continue
                     }
                     
-                    // Run classification
+                    // Run classification with timing
+                    val startTime = System.currentTimeMillis()
                     val results = classifier.classify(imuWindow.features)
+                    val inferenceTime = System.currentTimeMillis() - startTime
+                    
+                    // Record latency for performance monitoring
+                    performanceMonitor?.recordLatency("Activity", inferenceTime.toFloat())
                     
                     if (results.isNotEmpty()) {
                         val topResult = results.first()
@@ -127,6 +141,8 @@ class ActivityRecognitionService(private val context: Context) {
         recognitionJob?.cancel()
         recognitionJob = null
         imuManager.stopRecording()
+        // Clear latency from dashboard when stopped
+        performanceMonitor?.clearModelLatency("Activity")
     }
     
     /**
