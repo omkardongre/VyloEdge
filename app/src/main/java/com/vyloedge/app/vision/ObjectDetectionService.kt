@@ -26,12 +26,16 @@ class ObjectDetectionService(
 ) {
     
     private var objectDetector: ObjectDetector? = null
-    private var imageRotation = 0
-    private lateinit var imageProcessingOptions: com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
+    private var imageRotation = -1  // -1 means not yet initialized
+    private var imageProcessingOptions: com.google.mediapipe.tasks.vision.core.ImageProcessingOptions? = null
     
     // Flag to suppress callbacks when camera is stopping
     @Volatile
     private var isStopping = false
+    
+    // Flag to track if detector is being initialized
+    @Volatile
+    private var isInitializing = false
     
     companion object {
         private const val TAG = "ObjectDetectionService"
@@ -43,7 +47,8 @@ class ObjectDetectionService(
     }
     
     init {
-        setupDetector()
+        // Don't setup detector here - wait for first frame to know rotation
+        Log.d(TAG, "ObjectDetectionService created - will initialize on first frame")
     }
     
     /**
@@ -111,8 +116,28 @@ class ObjectDetectionService(
         }
         
         val frameTime = System.currentTimeMillis()
+        val currentRotation = imageProxy.imageInfo.rotationDegrees
         
-        Log.d(TAG, "detectLiveFrame called - size: ${imageProxy.width}x${imageProxy.height}, rotation: ${imageProxy.imageInfo.rotationDegrees}")
+        // First frame or rotation changed - initialize/reinitialize detector
+        if (imageRotation != currentRotation) {
+            Log.d(TAG, "Rotation: $imageRotation -> $currentRotation, initializing detector")
+            imageRotation = currentRotation
+            
+            // Clear existing detector if any
+            if (objectDetector != null) {
+                clearDetector()
+            }
+            
+            // Setup detector with correct rotation
+            setupDetector()
+        }
+        
+        // Skip if detector not ready
+        if (objectDetector == null) {
+            Log.w(TAG, "Detector not ready, skipping frame")
+            imageProxy.close()
+            return
+        }
         
         // Convert ImageProxy to Bitmap
         val bitmapBuffer = Bitmap.createBitmap(
@@ -124,18 +149,8 @@ class ObjectDetectionService(
             bitmapBuffer.copyPixelsFromBuffer(imageProxy.planes[0].buffer)
         }
         
-        // Handle rotation changes
-        if (imageProxy.imageInfo.rotationDegrees != imageRotation) {
-            Log.d(TAG, "Rotation changed: $imageRotation -> ${imageProxy.imageInfo.rotationDegrees}, re-initializing detector")
-            imageRotation = imageProxy.imageInfo.rotationDegrees
-            clearDetector()
-            setupDetector()
-            return
-        }
-        
         // Convert to MPImage and detect
         val mpImage = BitmapImageBuilder(bitmapBuffer).build()
-        Log.d(TAG, "Calling detectAsync with frameTime=$frameTime")
         detectAsync(mpImage, frameTime)
     }
     
@@ -215,6 +230,7 @@ class ObjectDetectionService(
         isStopping = true
         objectDetector?.close()
         objectDetector = null
+        imageRotation = -1  // Reset so next start reinitializes
     }
     
     /**

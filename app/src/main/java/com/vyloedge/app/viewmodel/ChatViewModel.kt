@@ -16,6 +16,7 @@ import com.vyloedge.app.ml.GemmaModel
 import com.vyloedge.app.sensors.ActivityRecognitionService
 import com.vyloedge.app.speech.VoskSpeechService
 import com.vyloedge.app.speech.VoskRecognitionState
+import com.vyloedge.app.speech.VoiceCommandHandler
 import com.vyloedge.app.rag.RAGRetriever
 import com.vyloedge.app.functions.FunctionCallParser
 import com.vyloedge.app.functions.FunctionExecutor
@@ -131,6 +132,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     // Context Fusion Engine (combines all Edge Impulse models)
     private val contextFusionEngine = ContextFusionEngine(contextManager, proactiveAssistant)
     val fusedContext: StateFlow<FusedContext?> = contextFusionEngine.fusedContext
+    
+    // Voice Command Handler (wake word + commands)
+    private val voiceCommandHandler = VoiceCommandHandler(
+        contextManager, contextFusionEngine, gemmaService, ttsService
+    )
+    val isVoiceCommandActive: StateFlow<Boolean> = voiceCommandHandler.isActive
+    val voiceCommandResponse: StateFlow<String?> = voiceCommandHandler.lastResponse
     
     // Emergency Detection Service (fall + distress)
     private val emergencyService = EmergencyDetectionService(application)
@@ -978,6 +986,10 @@ $basePrompt
         speechService.startListening(
             onResult = { text ->
                 Log.d(TAG, "Vosk result: $text")
+                
+                // IMPORTANT: Stop speech recognition after receiving result
+                // This ensures mic is released and UI state is correct
+                speechService.stopListening()
                 _isSpeechRecognizing.value = false
                 _speechPartialResult.value = ""
                 
@@ -985,14 +997,25 @@ $basePrompt
                 if (wasAudioListening) {
                     Log.i(TAG, "Resuming audio classification")
                     startListening()
+                    wasAudioListening = false
                 }
                 
                 if (text.isNotBlank()) {
-                    onResult(text)
+                    // Check for voice commands first (wake word + commands)
+                    viewModelScope.launch {
+                        val handled = voiceCommandHandler.processInput(text)
+                        if (!handled) {
+                            // Not a voice command, pass to chat
+                            onResult(text)
+                        }
+                    }
                 }
             },
             onError = { error ->
                 Log.e(TAG, "Vosk error: $error")
+                
+                // Stop on error as well
+                speechService.stopListening()
                 _isSpeechRecognizing.value = false
                 _speechPartialResult.value = ""
                 
@@ -1000,6 +1023,7 @@ $basePrompt
                 if (wasAudioListening) {
                     Log.i(TAG, "Resuming audio classification after error")
                     startListening()
+                    wasAudioListening = false
                 }
             }
         )
@@ -1279,6 +1303,7 @@ $basePrompt
         gemmaService.close()
         speechService.release()
         ttsService.release()
+        voiceCommandHandler.deactivate()
         contextFusionEngine.stop()
         proactiveAssistant.release()
         emergencyService.release()

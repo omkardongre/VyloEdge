@@ -145,29 +145,57 @@ class VoskSpeechService(private val context: Context) : RecognitionListener {
     }
     
     /**
-     * Stop listening and process final result
+     * Stop listening and release resources
+     * Safe to call multiple times
      */
     fun stopListening() {
-        if (!_isListening.value) return
+        Log.d(TAG, "stopListening called, isListening=${_isListening.value}")
         
-        speechService?.stop()
+        // Always try to stop, even if state says not listening
+        // This handles edge cases where state is out of sync
+        try {
+            speechService?.stop()
+            speechService?.shutdown()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error stopping speech service: ${e.message}")
+        }
         speechService = null
         
-        _isListening.value = false
-        _recognitionState.value = VoskRecognitionState.Processing
+        try {
+            recognizer?.close()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error closing recognizer: ${e.message}")
+        }
+        recognizer = null
         
-        Log.d(TAG, "Stopped listening")
+        // Clear callbacks to prevent further invocations
+        resultCallback = null
+        errorCallback = null
+        
+        _isListening.value = false
+        _partialResult.value = ""
+        _recognitionState.value = VoskRecognitionState.Ready
+        
+        Log.d(TAG, "Stopped listening - resources released")
     }
     
     /**
      * Cancel recognition without processing
      */
     fun cancel() {
-        speechService?.stop()
-        speechService?.shutdown()
+        try {
+            speechService?.stop()
+            speechService?.shutdown()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error cancelling speech service: ${e.message}")
+        }
         speechService = null
         
-        recognizer?.close()
+        try {
+            recognizer?.close()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error closing recognizer: ${e.message}")
+        }
         recognizer = null
         
         _isListening.value = false

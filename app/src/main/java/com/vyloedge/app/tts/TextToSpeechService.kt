@@ -109,6 +109,11 @@ class TextToSpeechService(private val context: Context) : TextToSpeech.OnInitLis
     }
     
     /**
+     * Check if TTS is enabled
+     */
+    fun isEnabled(): Boolean = _isEnabled.value
+    
+    /**
      * Enable or disable TTS
      */
     fun setEnabled(enabled: Boolean) {
