@@ -212,6 +212,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _stressCalibrationProgress = MutableStateFlow(0f)
     val stressCalibrationProgress: StateFlow<Float> = _stressCalibrationProgress.asStateFlow()
     
+    // Fall Detection Service
+    private val fallDetectionService = com.vyloedge.app.safety.FallDetectionService(application)
+    val isFallDetectionActive: StateFlow<Boolean> = fallDetectionService.isRunning
+    val fallState: StateFlow<com.vyloedge.app.safety.FallState> = fallDetectionService.currentState
+    val fallDetected: StateFlow<com.vyloedge.app.safety.FallEvent?> = fallDetectionService.fallDetected
+    
+    // Fall detection countdown
+    private val _fallCountdown = MutableStateFlow(30)
+    val fallCountdown: StateFlow<Int> = _fallCountdown.asStateFlow()
+    
+    private var fallCountdownJob: kotlinx.coroutines.Job? = null
+    
     // Generation cancellation and tracking
     private var currentGenerationJob: kotlinx.coroutines.Job? = null
     @Volatile
@@ -940,6 +952,117 @@ $basePrompt
         
         // Update proactive context
         updateProactiveContext()
+    }
+    
+    // ==================== Fall Detection Functions ====================
+    
+    /**
+     * Start fall detection monitoring
+     * Detects falls using accelerometer and shows alert with countdown
+     */
+    fun startFallDetection() {
+        fallDetectionService.start(
+            onFall = { event ->
+                viewModelScope.launch {
+                    Log.w(TAG, "⚠️ Fall detected! Impact: ${event.impactMagnitude}g")
+                    // Start countdown
+                    startFallCountdown()
+                    // Vibrate alert
+                    vibrateAlert()
+                    // TTS alert
+                    if (ttsService.isEnabled.value) {
+                        ttsService.speak("Fall detected. Are you okay? Tap I'm OK to cancel emergency call.")
+                    }
+                }
+            },
+            onEmergency = {
+                viewModelScope.launch {
+                    Log.e(TAG, "🚨 EMERGENCY - No response after fall!")
+                    if (ttsService.isEnabled.value) {
+                        ttsService.speak("Emergency! Calling for help now.")
+                    }
+                    // Trigger emergency service
+                    emergencyService.triggerManualEmergency()
+                }
+            }
+        )
+        Log.i(TAG, "🛡️ Fall detection started")
+    }
+    
+    /**
+     * Stop fall detection
+     */
+    fun stopFallDetection() {
+        fallDetectionService.stop()
+        cancelFallCountdown()
+        Log.i(TAG, "🛡️ Fall detection stopped")
+    }
+    
+    /**
+     * User acknowledges they are OK after fall
+     */
+    fun acknowledgeFallOk() {
+        fallDetectionService.acknowledgeOk()
+        cancelFallCountdown()
+        if (ttsService.isEnabled.value) {
+            ttsService.speak("Good. Emergency cancelled.")
+        }
+        Log.i(TAG, "✅ User acknowledged OK after fall")
+    }
+    
+    /**
+     * Start countdown after fall detection
+     */
+    private fun startFallCountdown() {
+        cancelFallCountdown()
+        _fallCountdown.value = 30
+        
+        fallCountdownJob = viewModelScope.launch {
+            while (_fallCountdown.value > 0 && fallDetectionService.currentState.value == com.vyloedge.app.safety.FallState.FALL_DETECTED) {
+                delay(1000)
+                _fallCountdown.value = _fallCountdown.value - 1
+                
+                // Announce every 10 seconds
+                if (_fallCountdown.value % 10 == 0 && _fallCountdown.value > 0) {
+                    if (ttsService.isEnabled.value) {
+                        ttsService.speak("${_fallCountdown.value} seconds until emergency call.")
+                    }
+                }
+            }
+        }
+    }
+    
+    /**
+     * Cancel fall countdown
+     */
+    private fun cancelFallCountdown() {
+        fallCountdownJob?.cancel()
+        fallCountdownJob = null
+        _fallCountdown.value = 30
+    }
+    
+    /**
+     * Vibrate for fall alert
+     */
+    private fun vibrateAlert() {
+        try {
+            val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                val vibratorManager = getApplication<Application>().getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as android.os.VibratorManager
+                vibratorManager.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getApplication<Application>().getSystemService(android.content.Context.VIBRATOR_SERVICE) as android.os.Vibrator
+            }
+            
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                vibrator.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 500, 200, 500), -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(longArrayOf(0, 500, 200, 500), -1)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Vibration failed: ${e.message}")
+        }
     }
     
     /**

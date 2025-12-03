@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -138,6 +140,12 @@ fun ChatScreen(
     val stressScore by chatViewModel.stressScore.collectAsState()
     val isStressCalibrating by chatViewModel.isStressCalibrating.collectAsState()
     val stressCalibrationProgress by chatViewModel.stressCalibrationProgress.collectAsState()
+    
+    // Fall detection states
+    val isFallDetectionActive by chatViewModel.isFallDetectionActive.collectAsState()
+    val fallState by chatViewModel.fallState.collectAsState()
+    val fallDetected by chatViewModel.fallDetected.collectAsState()
+    val fallCountdown by chatViewModel.fallCountdown.collectAsState()
     
     // Track camera permission state
     var cameraPermissionGranted by remember { mutableStateOf(false) }
@@ -402,6 +410,34 @@ fun ChatScreen(
                                     contentDescription = null,
                                     tint = if (isStressDetectionActive) 
                                         MaterialTheme.colorScheme.error 
+                                    else 
+                                        MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        )
+                        
+                        // Fall Detection toggle
+                        DropdownMenuItem(
+                            text = { 
+                                Text(
+                                    if (isFallDetectionActive) "Stop Fall Detection" 
+                                    else "Enable Fall Detection"
+                                )
+                            },
+                            onClick = { 
+                                if (isFallDetectionActive) {
+                                    chatViewModel.stopFallDetection()
+                                } else {
+                                    chatViewModel.startFallDetection()
+                                }
+                                showOverflowMenu = false
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Security,
+                                    contentDescription = null,
+                                    tint = if (isFallDetectionActive) 
+                                        MaterialTheme.colorScheme.primary 
                                     else 
                                         MaterialTheme.colorScheme.onSurface
                                 )
@@ -754,4 +790,95 @@ fun ChatScreen(
         countdown = emergencyCountdown,
         onCancel = { chatViewModel.cancelEmergency() }
     )
+    
+    // Fall Detection Alert Overlay
+    if (fallState == com.vyloedge.app.safety.FallState.FALL_DETECTED) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.85f))
+                .zIndex(100f),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(32.dp)
+            ) {
+                // Warning icon
+                Icon(
+                    imageVector = Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = Color.Red,
+                    modifier = Modifier.size(80.dp)
+                )
+                
+                Spacer(modifier = Modifier.height(24.dp))
+                
+                Text(
+                    text = "FALL DETECTED!",
+                    style = MaterialTheme.typography.headlineLarge,
+                    color = Color.White,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                )
+                
+                Spacer(modifier = Modifier.height(16.dp))
+                
+                Text(
+                    text = "Are you okay?",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = Color.White
+                )
+                
+                Spacer(modifier = Modifier.height(24.dp))
+                
+                // Countdown
+                Text(
+                    text = "Emergency call in ${fallCountdown}s",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color(0xFFFF9800)
+                )
+                
+                Spacer(modifier = Modifier.height(32.dp))
+                
+                // I'm OK button
+                androidx.compose.material3.Button(
+                    onClick = { chatViewModel.acknowledgeFallOk() },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF4CAF50)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(60.dp)
+                ) {
+                    Text(
+                        text = "I'M OK",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                    )
+                }
+                
+                Spacer(modifier = Modifier.height(16.dp))
+                
+                // Help button
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { 
+                        chatViewModel.stopFallDetection()
+                        // Trigger emergency immediately
+                    },
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                        contentColor = Color.Red
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(2.dp, Color.Red),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                ) {
+                    Text(
+                        text = "NEED HELP",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            }
+        }
+    }
 }
