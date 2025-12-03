@@ -36,7 +36,12 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -127,10 +132,19 @@ fun ChatScreen(
     val isVisualAccessibilityEnabled by chatViewModel.isVisualAccessibilityEnabled.collectAsState()
     val currentSoundAlert by chatViewModel.currentSoundAlert.collectAsState()
     
+    // Stress detection states
+    val isStressDetectionActive by chatViewModel.isStressDetectionActive.collectAsState()
+    val stressLevel by chatViewModel.stressLevel.collectAsState()
+    val stressScore by chatViewModel.stressScore.collectAsState()
+    val isStressCalibrating by chatViewModel.isStressCalibrating.collectAsState()
+    val stressCalibrationProgress by chatViewModel.stressCalibrationProgress.collectAsState()
+    
     // Track camera permission state
     var cameraPermissionGranted by remember { mutableStateOf(false) }
     // Track if user wants camera preview visible
     var showCameraPreview by remember { mutableStateOf(false) }
+    // Track if stress detection camera is visible
+    var showStressCameraPreview by remember { mutableStateOf(false) }
     // Track if documents screen is shown
     var showDocumentsScreen by remember { mutableStateOf(false) }
     // Track overflow menu state
@@ -201,26 +215,34 @@ fun ChatScreen(
                 )
             },
             actions = {
-                // Camera button
+                // Camera button (Object Detection - Back Camera)
                 IconButton(
                     onClick = {
                         if (!cameraPermissionGranted) {
                             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                         } else if (!showCameraPreview) {
+                            // Stop stress detection if running (uses front camera)
+                            if (isStressDetectionActive || showStressCameraPreview) {
+                                chatViewModel.stopStressDetection()
+                                showStressCameraPreview = false
+                            }
+                            // Start object detection camera
                             showCameraPreview = true
-                            chatViewModel.setVisionActive(true)  // Tell ChatViewModel camera is active
+                            chatViewModel.setVisionActive(true)
                         } else {
+                            // Stop object detection camera
                             showCameraPreview = false
                             visionViewModel.stopCamera()
-                            // Clear like Activity does
                             chatViewModel.clearVisionContext()
+                            chatViewModel.setVisionActive(false)
                         }
                     }
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Camera,
                         contentDescription = if (showCameraPreview) "Stop camera" else "Start camera",
-                        tint = if (showCameraPreview)
+                        // Only show active when OBJECT DETECTION camera is running (not stress detection)
+                        tint = if (showCameraPreview && !showStressCameraPreview)
                             MaterialTheme.colorScheme.tertiary
                         else
                             MaterialTheme.colorScheme.onPrimaryContainer
@@ -339,6 +361,49 @@ fun ChatScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Description,
                                     contentDescription = null
+                                )
+                            }
+                        )
+                        
+                        // Stress Detection toggle
+                        DropdownMenuItem(
+                            text = { 
+                                Text(
+                                    if (isStressDetectionActive) "Stop Stress Check" 
+                                    else "Check Stress Level"
+                                )
+                            },
+                            onClick = { 
+                                if (isStressDetectionActive) {
+                                    // Stop stress detection
+                                    chatViewModel.stopStressDetection()
+                                    showStressCameraPreview = false
+                                } else {
+                                    if (cameraPermissionGranted) {
+                                        // IMPORTANT: Stop object detection camera FIRST
+                                        // This prevents camera conflict (back vs front)
+                                        if (showCameraPreview || isCameraActive) {
+                                            showCameraPreview = false
+                                            visionViewModel.stopCamera()
+                                            chatViewModel.clearVisionContext()
+                                            chatViewModel.setVisionActive(false)
+                                        }
+                                        // Then enable stress detection preview
+                                        showStressCameraPreview = true
+                                    } else {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                }
+                                showOverflowMenu = false
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isStressDetectionActive) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = null,
+                                    tint = if (isStressDetectionActive) 
+                                        MaterialTheme.colorScheme.error 
+                                    else 
+                                        MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         )
@@ -484,6 +549,164 @@ fun ChatScreen(
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Close camera",
+                            tint = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+        }
+        
+        // Stress Detection Camera Preview (Front Camera)
+        // Use state to track if camera is ready
+        var stressCameraReady by remember { mutableStateOf(false) }
+        
+        // Stop object detection and wait before starting stress detection
+        LaunchedEffect(showStressCameraPreview) {
+            if (showStressCameraPreview) {
+                // IMPORTANT: Reset showCameraPreview to ensure it's false
+                showCameraPreview = false
+                
+                // First ensure object detection camera is fully stopped
+                visionViewModel.stopCamera()
+                chatViewModel.setVisionActive(false)
+                chatViewModel.clearVisionContext()
+                
+                // Explicitly release camera provider on first launch
+                try {
+                    val cameraProviderFuture = androidx.camera.lifecycle.ProcessCameraProvider.getInstance(context)
+                    val cameraProvider = cameraProviderFuture.get()
+                    cameraProvider.unbindAll()
+                } catch (e: Exception) {
+                    // Ignore - might not be initialized yet
+                }
+                
+                // Wait for camera to be fully released
+                kotlinx.coroutines.delay(500)
+                stressCameraReady = true
+            } else {
+                stressCameraReady = false
+            }
+        }
+        
+        if (cameraPermissionGranted && showStressCameraPreview && stressCameraReady) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .background(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+            ) {
+                // Front camera preview - key ensures fresh instance
+                AndroidView(
+                    factory = { ctx ->
+                        PreviewView(ctx).apply {
+                            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                            @androidx.camera.core.ExperimentalGetImage
+                            chatViewModel.startStressDetection(lifecycleOwner, this)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp)
+                )
+                
+                // Stress Status Overlay - TOP LEFT
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
+                        .background(
+                            color = Color.Black.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = null,
+                            tint = when (stressLevel?.lowercase()) {
+                                "low" -> Color(0xFF4CAF50)    // Green
+                                "medium" -> Color(0xFFFF9800) // Orange
+                                "high" -> Color(0xFFF44336)   // Red
+                                else -> Color.White
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isStressCalibrating) {
+                                "Calibrating... ${(stressCalibrationProgress * 100).toInt()}%"
+                            } else {
+                                when (stressLevel?.lowercase()) {
+                                    "low" -> "Relaxed"
+                                    "medium" -> "Normal"
+                                    "high" -> "Stressed"
+                                    else -> "Analyzing..."
+                                }
+                            },
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    
+                    // Calibration progress bar
+                    if (isStressCalibrating) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = { stressCalibrationProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = Color.White.copy(alpha = 0.3f)
+                        )
+                    }
+                }
+                
+                // Instructions - BOTTOM
+                Text(
+                    text = "Look at the camera and hold still",
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 8.dp)
+                        .background(
+                            color = Color.Black.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(4.dp)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+                
+                // Close button - TOP RIGHT
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .zIndex(10f)
+                        .size(40.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    IconButton(
+                        onClick = {
+                            showStressCameraPreview = false
+                            chatViewModel.stopStressDetection()
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close stress detection",
                             tint = MaterialTheme.colorScheme.onErrorContainer
                         )
                     }

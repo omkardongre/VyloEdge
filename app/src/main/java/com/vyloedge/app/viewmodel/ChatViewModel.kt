@@ -155,6 +155,63 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val isHearingAccessibilityEnabled: StateFlow<Boolean> = hearingAccessibility.isEnabled
     val currentSoundAlert = hearingAccessibility.currentSound
     
+    // Stress Detection Service (rPPG-based)
+    private val stressDetectionService = com.vyloedge.app.health.StressDetectionService(application)
+    private val stressAnalyzerListener = object : com.vyloedge.app.health.StressDetectionService.StressDetectionListener {
+        override fun onStressResult(result: com.vyloedge.app.health.StressAnalyzer.StressResult) {
+            viewModelScope.launch {
+                _stressLevel.value = result.stressLevel.name.lowercase()
+                _stressScore.value = result.stressScore
+                _fatigueLevel.value = result.fatigueLevel.name.lowercase()
+                _stressMessage.value = result.message
+                _isStressCalibrating.value = false
+                
+                // Update ContextManager for voice commands
+                contextManager.updateStressLevel(
+                    stressLevel = result.stressLevel.name.lowercase(),
+                    stressScore = result.stressScore,
+                    fatigueLevel = result.fatigueLevel.name.lowercase(),
+                    alertMessage = if (result.shouldAlert) result.message else null
+                )
+                
+                Log.d(TAG, "💓 Stress updated: ${result.stressLevel} (${result.stressScore})")
+            }
+        }
+        
+        override fun onCalibrationProgress(progress: Float) {
+            viewModelScope.launch {
+                _stressCalibrationProgress.value = progress
+                _isStressCalibrating.value = progress < 1.0f
+            }
+        }
+        
+        override fun onError(message: String) {
+            Log.e(TAG, "💓 Stress detection error: $message")
+        }
+    }
+    
+    // Stress detection states
+    private val _isStressDetectionActive = MutableStateFlow(false)
+    val isStressDetectionActive: StateFlow<Boolean> = _isStressDetectionActive.asStateFlow()
+    
+    private val _stressLevel = MutableStateFlow<String?>(null)
+    val stressLevel: StateFlow<String?> = _stressLevel.asStateFlow()
+    
+    private val _stressScore = MutableStateFlow(0)
+    val stressScore: StateFlow<Int> = _stressScore.asStateFlow()
+    
+    private val _fatigueLevel = MutableStateFlow<String?>(null)
+    val fatigueLevel: StateFlow<String?> = _fatigueLevel.asStateFlow()
+    
+    private val _stressMessage = MutableStateFlow("")
+    val stressMessage: StateFlow<String> = _stressMessage.asStateFlow()
+    
+    private val _isStressCalibrating = MutableStateFlow(true)
+    val isStressCalibrating: StateFlow<Boolean> = _isStressCalibrating.asStateFlow()
+    
+    private val _stressCalibrationProgress = MutableStateFlow(0f)
+    val stressCalibrationProgress: StateFlow<Float> = _stressCalibrationProgress.asStateFlow()
+    
     // Generation cancellation and tracking
     private var currentGenerationJob: kotlinx.coroutines.Job? = null
     @Volatile
@@ -1157,6 +1214,140 @@ $basePrompt
         if (message.isNotBlank()) {
             Log.d(TAG, "Gesture: $message")
             // Gesture status shown in ContextStatusBar, no chat message needed
+        }
+    }
+    
+    // ==================== Stress Detection Functions ====================
+    
+    /**
+     * Start stress detection using front camera
+     * Uses rPPG to analyze heart rate variability from facial skin color changes
+     * 
+     * Note: This uses the front camera, separate from object detection (back camera)
+     */
+    @androidx.camera.core.ExperimentalGetImage
+    fun startStressDetection(
+        lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+        previewView: androidx.camera.view.PreviewView
+    ) {
+        if (_isStressDetectionActive.value) {
+            Log.w(TAG, "💓 Stress detection already active")
+            return
+        }
+        
+        Log.i(TAG, "💓 Starting stress detection with front camera")
+        
+        // Set listener before starting
+        stressDetectionService.setListener(stressAnalyzerListener)
+        
+        // Get camera provider and bind to lifecycle
+        val cameraProviderFuture = androidx.camera.lifecycle.ProcessCameraProvider.getInstance(getApplication())
+        
+        cameraProviderFuture.addListener({
+            try {
+                val cameraProvider = cameraProviderFuture.get()
+                
+                // Setup preview
+                val preview = androidx.camera.core.Preview.Builder()
+                    .build()
+                    .also {
+                        it.setSurfaceProvider(previewView.surfaceProvider)
+                    }
+                
+                // Setup image analysis for stress detection
+                // Use default YUV_420_888 format (most compatible)
+                val imageAnalysis = androidx.camera.core.ImageAnalysis.Builder()
+                    .setTargetResolution(android.util.Size(640, 480))
+                    .setBackpressureStrategy(androidx.camera.core.ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                    .also { analysis ->
+                        analysis.setAnalyzer(
+                            java.util.concurrent.Executors.newSingleThreadExecutor()
+                        ) { imageProxy ->
+                            stressDetectionService.processFrame(imageProxy)
+                        }
+                    }
+                
+                // Use FRONT camera for stress detection
+                val cameraSelector = androidx.camera.core.CameraSelector.DEFAULT_FRONT_CAMERA
+                
+                // Unbind any existing use cases and rebind
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(
+                    lifecycleOwner,
+                    cameraSelector,
+                    preview,
+                    imageAnalysis
+                )
+                
+                _isStressDetectionActive.value = true
+                _isStressCalibrating.value = true
+                _stressCalibrationProgress.value = 0f
+                
+                Log.i(TAG, "💓 Stress detection started - calibrating...")
+                
+            } catch (e: Exception) {
+                Log.e(TAG, "💓 Failed to start stress detection: ${e.message}")
+            }
+        }, androidx.core.content.ContextCompat.getMainExecutor(getApplication()))
+    }
+    
+    /**
+     * Stop stress detection and release camera
+     */
+    fun stopStressDetection() {
+        if (!_isStressDetectionActive.value) return
+        
+        Log.i(TAG, "💓 Stopping stress detection")
+        
+        // Get camera provider and unbind
+        val cameraProviderFuture = androidx.camera.lifecycle.ProcessCameraProvider.getInstance(getApplication())
+        cameraProviderFuture.addListener({
+            try {
+                val cameraProvider = cameraProviderFuture.get()
+                cameraProvider.unbindAll()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error stopping camera: ${e.message}")
+            }
+        }, androidx.core.content.ContextCompat.getMainExecutor(getApplication()))
+        
+        // Reset stress detection service
+        stressDetectionService.reset()
+        
+        // Reset states
+        _isStressDetectionActive.value = false
+        _isStressCalibrating.value = true
+        _stressCalibrationProgress.value = 0f
+        _stressLevel.value = null
+        _stressScore.value = 0
+        _fatigueLevel.value = null
+        _stressMessage.value = ""
+        
+        // Clear from context
+        contextManager.updateStressLevel(null, 0, null, null)
+    }
+    
+    /**
+     * Get stress level as readable string
+     */
+    fun getStressLevelDisplay(): String {
+        return when (_stressLevel.value?.lowercase()) {
+            "low" -> "Relaxed"
+            "medium" -> "Normal"
+            "high" -> "Stressed"
+            else -> if (_isStressCalibrating.value) "Calibrating..." else "Unknown"
+        }
+    }
+    
+    /**
+     * Get stress color for UI
+     */
+    fun getStressColor(): Long {
+        return when (_stressLevel.value?.lowercase()) {
+            "low" -> 0xFF4CAF50     // Green
+            "medium" -> 0xFFFF9800  // Orange
+            "high" -> 0xFFF44336    // Red
+            else -> 0xFF9E9E9E      // Gray
         }
     }
     

@@ -2,7 +2,10 @@ package com.vyloedge.app.health
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
 import android.graphics.Rect
+import android.graphics.YuvImage
 import android.util.Log
 import androidx.camera.core.ImageProxy
 import com.google.mlkit.vision.common.InputImage
@@ -13,6 +16,8 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 
 /**
  * Stress Detection Service using rPPG (Remote Photoplethysmography)
@@ -123,53 +128,119 @@ class StressDetectionService(
             return
         }
         
-        val mediaImage = imageProxy.image
-        if (mediaImage == null) {
-            imageProxy.close()
-            return
-        }
-        
         isProcessing = true
+        frameCount++
         
-        val inputImage = InputImage.fromMediaImage(
-            mediaImage,
-            imageProxy.imageInfo.rotationDegrees
-        )
-        
-        faceDetector?.process(inputImage)
-            ?.addOnSuccessListener { faces ->
-                if (faces.isNotEmpty()) {
-                    processFace(faces[0], imageProxy)
-                } else {
-                    _debugInfo.value = "No face detected"
-                }
-                imageProxy.close()
-                isProcessing = false
-            }
-            ?.addOnFailureListener { e ->
-                Log.e(TAG, "Face detection failed", e)
-                listener?.onError("Face detection failed: ${e.message}")
-                imageProxy.close()
-                isProcessing = false
-            }
-    }
-    
-    /**
-     * Process detected face to extract rPPG signal
-     */
-    private fun processFace(face: Face, imageProxy: ImageProxy) {
         try {
-            // Convert to bitmap for pixel access
-            val bitmap = imageProxyToBitmap(imageProxy)
-            if (bitmap == null) {
-                Log.w(TAG, "Failed to convert image to bitmap")
+            // Log every 30 frames
+            if (frameCount % 30 == 0L) {
+                Log.d(TAG, "💓 Processing frame $frameCount, format: ${imageProxy.format}, size: ${imageProxy.width}x${imageProxy.height}")
+            }
+            
+            val mediaImage = imageProxy.image
+            if (mediaImage == null) {
+                Log.w(TAG, "💓 MediaImage is null")
+                imageProxy.close()
+                isProcessing = false
                 return
             }
             
+            // Create InputImage for face detection
+            val inputImage = InputImage.fromMediaImage(
+                mediaImage,
+                imageProxy.imageInfo.rotationDegrees
+            )
+            
+            // Store bitmap data before face detection (it might consume the buffer)
+            val bitmapData = extractBitmapData(imageProxy)
+            
+            faceDetector?.process(inputImage)
+                ?.addOnSuccessListener { faces ->
+                    if (faces.isNotEmpty()) {
+                        val face = faces[0]
+                        if (frameCount % 30 == 0L) {
+                            Log.d(TAG, "💓 Face detected! Bounds: ${face.boundingBox}")
+                        }
+                        
+                        // Convert stored data to bitmap
+                        val bitmap = bitmapData?.let { createBitmapFromData(it, imageProxy.width, imageProxy.height) }
+                        if (bitmap != null) {
+                            processFaceWithBitmap(face, bitmap)
+                            bitmap.recycle()
+                        } else {
+                            _debugInfo.value = "Bitmap conversion failed"
+                        }
+                    } else {
+                        _debugInfo.value = "No face - look at camera"
+                        listener?.onCalibrationProgress(0f)
+                    }
+                    imageProxy.close()
+                    isProcessing = false
+                }
+                ?.addOnFailureListener { e ->
+                    Log.e(TAG, "💓 Face detection failed: ${e.message}")
+                    _debugInfo.value = "Face detection error"
+                    imageProxy.close()
+                    isProcessing = false
+                }
+        } catch (e: Exception) {
+            Log.e(TAG, "💓 Error processing frame: ${e.message}", e)
+            _debugInfo.value = "Processing error"
+            imageProxy.close()
+            isProcessing = false
+        }
+    }
+    
+    // Frame counter for logging
+    private var frameCount = 0L
+    
+    // Data class to hold bitmap data
+    private data class BitmapData(val pixels: IntArray, val width: Int, val height: Int)
+    
+    /**
+     * Extract pixel data from ImageProxy before face detection
+     */
+    private fun extractBitmapData(imageProxy: ImageProxy): BitmapData? {
+        return try {
+            val bitmap = imageProxyToBitmap(imageProxy)
+            if (bitmap != null) {
+                val pixels = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                val data = BitmapData(pixels, bitmap.width, bitmap.height)
+                bitmap.recycle()
+                data
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "💓 Failed to extract bitmap data: ${e.message}")
+            null
+        }
+    }
+    
+    /**
+     * Create bitmap from stored pixel data
+     */
+    private fun createBitmapFromData(data: BitmapData, width: Int, height: Int): Bitmap? {
+        return try {
+            val bitmap = Bitmap.createBitmap(data.width, data.height, Bitmap.Config.ARGB_8888)
+            bitmap.setPixels(data.pixels, 0, data.width, 0, 0, data.width, data.height)
+            bitmap
+        } catch (e: Exception) {
+            Log.e(TAG, "💓 Failed to create bitmap from data: ${e.message}")
+            null
+        }
+    }
+    
+    /**
+     * Process detected face with pre-extracted bitmap to get rPPG signal
+     */
+    private fun processFaceWithBitmap(face: Face, bitmap: Bitmap) {
+        try {
             // Get face bounding box
             val faceBounds = face.boundingBox
             
-            // Extract ROI (cheek regions)
+            // Extract ROI (cheek regions) - green channel
             val greenValue = extractGreenFromROI(bitmap, faceBounds)
             
             if (greenValue > 0) {
@@ -182,6 +253,8 @@ class StressDetectionService(
                 _isCalibrating.value = progress < 1.0f
                 listener?.onCalibrationProgress(progress.coerceAtMost(1.0f))
                 
+                Log.d(TAG, "💓 Progress: ${(progress * 100).toInt()}%, Samples: ${greenChannelBuffer.size}")
+                
                 // Analyze if enough samples and interval passed
                 if (greenChannelBuffer.size >= MIN_SAMPLES_FOR_ANALYSIS &&
                     currentTime - lastAnalysisTime >= ANALYSIS_INTERVAL_MS) {
@@ -189,13 +262,14 @@ class StressDetectionService(
                     lastAnalysisTime = currentTime
                 }
                 
-                _debugInfo.value = "Samples: ${greenChannelBuffer.size}, Green: ${greenValue.toInt()}"
+                _debugInfo.value = "Samples: ${greenChannelBuffer.size}/${MIN_SAMPLES_FOR_ANALYSIS}"
+            } else {
+                _debugInfo.value = "Low signal - check lighting"
             }
-            
-            bitmap.recycle()
             
         } catch (e: Exception) {
             Log.e(TAG, "Error processing face", e)
+            _debugInfo.value = "Processing error"
         }
     }
     
@@ -360,24 +434,123 @@ class StressDetectionService(
     
     /**
      * Convert ImageProxy to Bitmap
+     * Handles both RGBA_8888 and YUV_420_888 formats
      */
     private fun imageProxyToBitmap(imageProxy: ImageProxy): Bitmap? {
         return try {
-            val buffer = imageProxy.planes[0].buffer
-            val bytes = ByteArray(buffer.remaining())
-            buffer.get(bytes)
-            
-            // This is simplified - for RGBA_8888 format
-            val bitmap = Bitmap.createBitmap(
-                imageProxy.width,
-                imageProxy.height,
-                Bitmap.Config.ARGB_8888
-            )
-            bitmap.copyPixelsFromBuffer(imageProxy.planes[0].buffer.rewind())
-            bitmap
+            when (imageProxy.format) {
+                ImageFormat.YUV_420_888 -> {
+                    yuvToRgbBitmap(imageProxy)
+                }
+                android.graphics.PixelFormat.RGBA_8888, 1 -> {
+                    rgbaToBitmap(imageProxy)
+                }
+                else -> {
+                    Log.w(TAG, "Unsupported format: ${imageProxy.format}, trying YUV conversion")
+                    yuvToRgbBitmap(imageProxy)
+                }
+            }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to convert ImageProxy to Bitmap", e)
+            Log.e(TAG, "Failed to convert ImageProxy to Bitmap: ${e.message}", e)
             null
+        }
+    }
+    
+    /**
+     * Convert YUV_420_888 to RGB Bitmap
+     * Uses proper NV21 conversion for compatibility
+     */
+    private fun yuvToRgbBitmap(imageProxy: ImageProxy): Bitmap? {
+        try {
+            val width = imageProxy.width
+            val height = imageProxy.height
+            
+            val yPlane = imageProxy.planes[0]
+            val uPlane = imageProxy.planes[1]
+            val vPlane = imageProxy.planes[2]
+            
+            val yBuffer = yPlane.buffer
+            val uBuffer = uPlane.buffer
+            val vBuffer = vPlane.buffer
+            
+            // Rewind buffers to start
+            yBuffer.rewind()
+            uBuffer.rewind()
+            vBuffer.rewind()
+            
+            val ySize = width * height
+            val uvSize = width * height / 4
+            
+            val nv21 = ByteArray(ySize + uvSize * 2)
+            
+            // Copy Y plane
+            val yRowStride = yPlane.rowStride
+            if (yRowStride == width) {
+                yBuffer.get(nv21, 0, ySize)
+            } else {
+                for (row in 0 until height) {
+                    yBuffer.position(row * yRowStride)
+                    yBuffer.get(nv21, row * width, width)
+                }
+            }
+            
+            // Copy UV planes (interleaved for NV21: VUVU...)
+            val uvRowStride = uPlane.rowStride
+            val uvPixelStride = uPlane.pixelStride
+            var uvIndex = ySize
+            
+            for (row in 0 until height / 2) {
+                for (col in 0 until width / 2) {
+                    val uIndex = row * uvRowStride + col * uvPixelStride
+                    val vIndex = row * uvRowStride + col * uvPixelStride
+                    
+                    if (uIndex < uBuffer.remaining() && vIndex < vBuffer.remaining()) {
+                        nv21[uvIndex++] = vBuffer.get(vIndex)
+                        nv21[uvIndex++] = uBuffer.get(uIndex)
+                    }
+                }
+            }
+            
+            val yuvImage = YuvImage(nv21, ImageFormat.NV21, width, height, null)
+            val out = ByteArrayOutputStream()
+            yuvImage.compressToJpeg(Rect(0, 0, width, height), 85, out)
+            val imageBytes = out.toByteArray()
+            
+            val bitmap = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+            Log.d(TAG, "💓 Bitmap created: ${bitmap?.width}x${bitmap?.height}")
+            return bitmap
+        } catch (e: Exception) {
+            Log.e(TAG, "YUV conversion failed: ${e.message}", e)
+            return null
+        }
+    }
+    
+    /**
+     * Convert RGBA_8888 to Bitmap
+     */
+    private fun rgbaToBitmap(imageProxy: ImageProxy): Bitmap? {
+        val plane = imageProxy.planes[0]
+        val buffer = plane.buffer
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        val rowPadding = rowStride - pixelStride * imageProxy.width
+        
+        val bitmapWidth = imageProxy.width + rowPadding / pixelStride
+        val bitmap = Bitmap.createBitmap(
+            bitmapWidth,
+            imageProxy.height,
+            Bitmap.Config.ARGB_8888
+        )
+        
+        buffer.rewind()
+        bitmap.copyPixelsFromBuffer(buffer)
+        
+        return if (bitmapWidth != imageProxy.width) {
+            val cropped = Bitmap.createBitmap(bitmap, 0, 0, imageProxy.width, imageProxy.height)
+            bitmap.recycle()
+            cropped
+        } else {
+            bitmap
         }
     }
     

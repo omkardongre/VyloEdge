@@ -305,6 +305,9 @@ class VoiceCommandHandler(
     /**
      * Handle "check my stress" / "how stressed am I" command
      * Uses rPPG-based stress detection data from context
+     * 
+     * Note: Stress detection requires front camera access which needs to be
+     * enabled separately from the main object detection camera (back camera).
      */
     private fun handleStressCheck() {
         val context = contextManager.getCurrentContext()
@@ -313,7 +316,7 @@ class VoiceCommandHandler(
         val stressScore = context.stressScore
         
         val response = buildString {
-            if (stressLevel != null && stressLevel.isNotBlank()) {
+            if (stressLevel != null && stressLevel.isNotBlank() && stressLevel.lowercase() != "unknown") {
                 when (stressLevel.lowercase()) {
                     "low" -> append("You seem relaxed. Your stress level is low. ")
                     "medium" -> append("Your stress level appears normal. ")
@@ -330,7 +333,9 @@ class VoiceCommandHandler(
                     }
                 }
             } else {
-                append("Stress detection is not active or still calibrating. Enable it from the camera view to check your stress level.")
+                // Stress detection not active - guide user to enable it
+                append("To check your stress level, open the menu and tap 'Check Stress Level'. ")
+                append("This will use the front camera to analyze your heart rate.")
             }
         }
         
