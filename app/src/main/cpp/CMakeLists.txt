@@ -269,3 +269,53 @@ target_link_libraries(vyloedge_gesture
         XNNPACK
         cpuinfo
         pthreadpool)
+
+# =============================================================================
+# ARM NEON PROCESSOR LIBRARY (Custom ARM Optimization)
+# =============================================================================
+# This library contains custom ARM NEON SIMD optimizations for:
+# - Image preprocessing (normalization, grayscale conversion)
+# - Mean/std normalization for ML models
+# - Motion detection (absolute difference)
+# - Softmax computation
+#
+# ## ARM Optimization Flags:
+# - march=armv8-a+fp+simd: Enable ARM v8 with SIMD
+# - mfpu=neon: Enable NEON floating-point unit
+# - O3: Maximum optimization
+# =============================================================================
+
+project("vyloedge_arm_neon")
+
+add_library(vyloedge_arm_neon SHARED
+        arm_neon_processor.cpp)
+
+# ARM NEON specific compile flags
+target_compile_options(vyloedge_arm_neon PRIVATE
+        -O3                          # Maximum optimization
+        -ffast-math                  # Fast math operations
+        -ftree-vectorize             # Auto-vectorization
+)
+
+# ARM-specific flags (only for ARM targets)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    target_compile_options(vyloedge_arm_neon PRIVATE
+            -march=armv8-a+fp+simd   # ARMv8 with SIMD
+    )
+    target_compile_definitions(vyloedge_arm_neon PRIVATE
+            -DARM_NEON_ENABLED=1
+    )
+elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
+    target_compile_options(vyloedge_arm_neon PRIVATE
+            -march=armv7-a           # ARMv7
+            -mfpu=neon               # NEON FPU
+            -mfloat-abi=softfp       # Soft float ABI
+    )
+    target_compile_definitions(vyloedge_arm_neon PRIVATE
+            -DARM_NEON_ENABLED=1
+    )
+endif()
+
+target_link_libraries(vyloedge_arm_neon
+        android
+        log)
