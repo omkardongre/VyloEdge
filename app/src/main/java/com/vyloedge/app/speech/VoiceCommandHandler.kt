@@ -19,8 +19,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * 
  * Commands:
  * - "what do you hear" → Speaks detected sounds
- * - "what's around me" → Speaks full context
+ * - "what's around me" → Speaks full context (activity, sounds, stress)
  * - "what am I doing" → Speaks current activity
+ * - "how stressed am I" / "check my stress" → Speaks stress/fatigue level
+ * - "what do you see" / "describe scene" → Speaks visible objects (Scene Narrator)
  * - "emergency" → Triggers emergency mode
  * - "stop" → Stops listening
  * - Any other text → Passed to LLM for response
@@ -66,6 +68,8 @@ class VoiceCommandHandler(
         listOf("what do you hear", "what sounds", "any sounds") to "hear",
         listOf("what's around me", "whats around me", "describe surroundings", "where am i") to "around",
         listOf("what am i doing", "my activity", "current activity") to "activity",
+        listOf("how stressed", "check my stress", "am i stressed", "stress level", "how am i feeling", "am i tired", "fatigue level") to "stress",
+        listOf("what do you see", "what's in front", "whats in front", "describe scene", "what can you see", "look around") to "see",
         listOf("emergency", "help me", "call for help") to "emergency",
         listOf("stop", "cancel", "never mind") to "stop"
     )
@@ -106,6 +110,8 @@ class VoiceCommandHandler(
                     "hear" -> handleWhatDoYouHear()
                     "around" -> handleWhatsAroundMe()
                     "activity" -> handleWhatAmIDoing()
+                    "stress" -> handleStressCheck()
+                    "see" -> handleWhatDoYouSee()
                     "emergency" -> handleEmergency()
                     "stop" -> handleStop()
                 }
@@ -126,6 +132,8 @@ class VoiceCommandHandler(
                         "hear" -> handleWhatDoYouHear()
                         "around" -> handleWhatsAroundMe()
                         "activity" -> handleWhatAmIDoing()
+                        "stress" -> handleStressCheck()
+                        "see" -> handleWhatDoYouSee()
                         "emergency" -> handleEmergency()
                         "stop" -> handleStop()
                     }
@@ -225,7 +233,7 @@ class VoiceCommandHandler(
     }
     
     /**
-     * Handle "what's around me" command - uses fused context
+     * Handle "what's around me" command - uses fused context including stress
      */
     private fun handleWhatsAroundMe() {
         val fused = fusionEngine.fusedContext.value
@@ -248,6 +256,16 @@ class VoiceCommandHandler(
             val sounds = fused?.detectedSounds?.map { it.label } ?: context.recentSounds
             if (sounds.isNotEmpty()) {
                 append("I hear ${sounds.joinToString(", ")}. ")
+            }
+            
+            // Stress level (if available)
+            val stressLevel = context.stressLevel
+            if (stressLevel != null && stressLevel.isNotBlank()) {
+                when (stressLevel.lowercase()) {
+                    "low" -> append("You seem relaxed. ")
+                    "high" -> append("You appear stressed. ")
+                    // Don't mention medium stress - it's normal
+                }
             }
             
             // Time
@@ -282,6 +300,83 @@ class VoiceCommandHandler(
         _lastResponse.value = response
         ttsService.speak(response)
         Log.i(TAG, "What am I doing: $response")
+    }
+    
+    /**
+     * Handle "check my stress" / "how stressed am I" command
+     * Uses rPPG-based stress detection data from context
+     */
+    private fun handleStressCheck() {
+        val context = contextManager.getCurrentContext()
+        val stressLevel = context.stressLevel
+        val fatigueLevel = context.fatigueLevel
+        val stressScore = context.stressScore
+        
+        val response = buildString {
+            if (stressLevel != null && stressLevel.isNotBlank()) {
+                when (stressLevel.lowercase()) {
+                    "low" -> append("You seem relaxed. Your stress level is low. ")
+                    "medium" -> append("Your stress level appears normal. ")
+                    "high" -> append("You seem stressed. Consider taking a moment to relax. ")
+                    else -> append("Your stress level is $stressLevel. ")
+                }
+                
+                // Add fatigue info if present
+                if (fatigueLevel != null && fatigueLevel.lowercase() != "none") {
+                    when (fatigueLevel.lowercase()) {
+                        "mild" -> append("You might be getting a bit tired.")
+                        "moderate" -> append("You appear fatigued. A break would help.")
+                        "severe" -> append("You seem very tired. Please rest soon.")
+                    }
+                }
+            } else {
+                append("Stress detection is not active or still calibrating. Enable it from the camera view to check your stress level.")
+            }
+        }
+        
+        _lastResponse.value = response
+        ttsService.speak(response)
+        Log.i(TAG, "Stress check: $response (score: $stressScore)")
+    }
+    
+    /**
+     * Handle "what do you see" / "describe scene" command
+     * Uses object detection context for scene description
+     */
+    private fun handleWhatDoYouSee() {
+        val context = contextManager.getCurrentContext()
+        val objects = context.visibleObjects
+        val scene = context.acousticScene
+        
+        val response = buildString {
+            if (objects.isEmpty()) {
+                append("I don't see any clear objects right now. ")
+                if (scene != null) {
+                    append("But based on sounds, you seem to be in a $scene environment.")
+                } else {
+                    append("Make sure the camera is enabled and pointed at something.")
+                }
+            } else {
+                // Group and count objects
+                val objectCounts = objects.groupingBy { it }.eachCount()
+                
+                append("I see ")
+                val descriptions = objectCounts.map { (obj, count) ->
+                    if (count > 1) "$count ${obj}s" else "a $obj"
+                }
+                append(descriptions.joinToString(", "))
+                append(". ")
+                
+                // Add context if available
+                if (scene != null) {
+                    append("This looks like a $scene environment.")
+                }
+            }
+        }
+        
+        _lastResponse.value = response
+        ttsService.speak(response)
+        Log.i(TAG, "What do you see: $response")
     }
     
     /**
