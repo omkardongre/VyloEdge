@@ -30,7 +30,13 @@ data class UserContext(
     val networkAvailable: Boolean = false,
     
     // Conversation history (last N messages for context)
-    val recentMessages: List<String> = emptyList()
+    val recentMessages: List<String> = emptyList(),
+    
+    // Health/Stress context (from rPPG analysis)
+    val stressLevel: String? = null,       // low, medium, high
+    val stressScore: Int = 0,              // 0-100
+    val fatigueLevel: String? = null,      // none, mild, moderate, severe
+    val healthAlertMessage: String? = null // Proactive health message if needed
 )
 
 /**

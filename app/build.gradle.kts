@@ -98,6 +98,9 @@ dependencies {
     // MediaPipe Vision API (Object Detection)
     implementation("com.google.mediapipe:tasks-vision:0.10.29")
     
+    // ML Kit Face Detection (for rPPG Stress Detection)
+    implementation("com.google.mlkit:face-detection:16.1.5")
+    
     // CameraX for real-time camera feed
     val camerax_version = "1.3.1"
     implementation("androidx.camera:camera-core:$camerax_version")

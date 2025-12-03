@@ -117,6 +117,35 @@ class ContextManager(private val context: Context) {
     }
     
     /**
+     * Update stress and fatigue levels (from StressDetectionService)
+     */
+    fun updateStressLevel(
+        stressLevel: String?,
+        stressScore: Int,
+        fatigueLevel: String?,
+        alertMessage: String?
+    ) {
+        _currentContext.value = _currentContext.value.copy(
+            stressLevel = stressLevel,
+            stressScore = stressScore,
+            fatigueLevel = fatigueLevel,
+            healthAlertMessage = alertMessage
+        )
+    }
+    
+    /**
+     * Clear stress context
+     */
+    fun clearStressContext() {
+        _currentContext.value = _currentContext.value.copy(
+            stressLevel = null,
+            stressScore = 0,
+            fatigueLevel = null,
+            healthAlertMessage = null
+        )
+    }
+    
+    /**
      * Check if network is available
      */
     private fun isNetworkAvailable(): Boolean {

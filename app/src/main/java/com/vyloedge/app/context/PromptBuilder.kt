@@ -83,6 +83,21 @@ Assistant:""".trimIndent()
             }
         }
         
+        // Health/Stress context (from rPPG analysis)
+        context.stressLevel?.let { stress ->
+            if (stress.isNotBlank()) {
+                val fatigueInfo = context.fatigueLevel?.let { " (fatigue: $it)" } ?: ""
+                parts.add("User wellbeing: stress level is $stress$fatigueInfo")
+            }
+        }
+        
+        // Health alert if present
+        context.healthAlertMessage?.let { alert ->
+            if (alert.isNotBlank()) {
+                parts.add("Health note: $alert")
+            }
+        }
+        
         val result = if (parts.isEmpty()) {
             ""
         } else {

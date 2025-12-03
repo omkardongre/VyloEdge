@@ -83,3 +83,4 @@ app/src/main/cpp/tensorflow-lite/
 
 # Docs folder (published separately)
 docs/
+self-docs/arm-challenge/participant_code/
