@@ -122,6 +122,11 @@ dependencies {
     // PDF parsing
     implementation("com.itextpdf:itextpdf:5.5.13.3")
     
+    // TensorFlow Lite for Hazard Detection (ARM optimized)
+    implementation("org.tensorflow:tensorflow-lite:2.14.0")
+    implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
+    implementation("org.tensorflow:tensorflow-lite-gpu:2.14.0")
+    
     // DOCX parsing (Apache POI)
     implementation("org.apache.poi:poi:5.2.3")
     implementation("org.apache.poi:poi-ooxml:5.2.3")

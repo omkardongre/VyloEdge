@@ -6,6 +6,7 @@ import androidx.camera.view.PreviewView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
+import com.vyloedge.app.benchmark.PerformanceMonitor
 import com.vyloedge.app.camera.CameraManager
 import com.vyloedge.app.vision.ObjectDetectionService
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,10 +35,20 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
     private var cameraManager: CameraManager? = null
     private var detectionService: ObjectDetectionService? = null
     
+    // Performance monitoring for ARM optimization display
+    private var performanceMonitor: PerformanceMonitor? = null
+    
     companion object {
         private const val TAG = "VisionViewModel"
         private const val DETECTION_THRESHOLD = 0.5f
         private const val MAX_RESULTS = 5
+    }
+    
+    /**
+     * Set performance monitor for tracking vision latency
+     */
+    fun setPerformanceMonitor(monitor: PerformanceMonitor) {
+        performanceMonitor = monitor
     }
     
     /**
@@ -71,6 +82,9 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
                         
                         _detectedObjects.value = objects
                         _inferenceTime.value = result.inferenceTime
+                        
+                        // Record latency to Performance Dashboard
+                        performanceMonitor?.recordLatency("Vision", result.inferenceTime.toFloat())
                         
                         Log.d(TAG, "Detected ${objects.size} objects: $objects")
                     }
@@ -141,6 +155,8 @@ class VisionViewModel(application: Application) : AndroidViewModel(application) 
         cameraManager?.stopCamera()
         _isCameraActive.value = false
         _detectedObjects.value = emptyList()
+        // Clear vision latency from Performance Dashboard
+        performanceMonitor?.clearModelLatency("Vision")
         Log.d(TAG, "Camera stopped")
     }
     

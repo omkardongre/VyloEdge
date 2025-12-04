@@ -167,6 +167,30 @@ fun PerformanceDashboardScreen(
                 }
             }
             
+            // Vision Model (Object Detection) - Only show when active
+            val visionLatency = snapshot.modelLatencies["Vision"]
+            if (visionLatency != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Vision (Object Detection)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                InferenceTimeBar(
+                    modelName = "EfficientDet Lite",
+                    latencyMs = visionLatency,
+                    maxLatencyMs = 200f  // Vision usually under 200ms
+                )
+                // Show ARM optimizations for MediaPipe
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    OptimizationBadge(name = "XNNPACK", active = true)
+                    OptimizationBadge(name = "ARM CPU", active = true)
+                }
+            }
+            
             // LLM Inference (separate section - not Edge Impulse)
             val llmLatency = snapshot.modelLatencies["On-Device LLM"]
             if (llmLatency != null) {

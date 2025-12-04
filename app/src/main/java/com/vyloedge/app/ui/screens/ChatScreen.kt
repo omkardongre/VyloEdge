@@ -153,6 +153,8 @@ fun ChatScreen(
     var showCameraPreview by remember { mutableStateOf(false) }
     // Track if stress detection camera is visible
     var showStressCameraPreview by remember { mutableStateOf(false) }
+    // Track what camera type user wanted when requesting permission
+    var pendingCameraType by remember { mutableStateOf<String?>(null) } // "object" or "stress"
     // Track if documents screen is shown
     var showDocumentsScreen by remember { mutableStateOf(false) }
     // Track overflow menu state
@@ -184,6 +186,12 @@ fun ChatScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     
+    // Wire performance monitor to VisionViewModel for ARM metrics display
+    LaunchedEffect(Unit) {
+        val performanceMonitor = (context.applicationContext as? com.vyloedge.app.VyloEdgeApplication)?.performanceMonitor
+        performanceMonitor?.let { visionViewModel.setPerformanceMonitor(it) }
+    }
+    
     // Initialize vision services once
     LaunchedEffect(Unit) {
         visionViewModel.initializeVision()
@@ -198,13 +206,29 @@ fun ChatScreen(
     // Let user control scroll position manually
     
     // Camera permission handler with proper state
+    // Uses pendingCameraType to open correct camera after permission granted
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         cameraPermissionGranted = isGranted
         if (isGranted) {
-            showCameraPreview = true
-            chatViewModel.setVisionActive(true)  // Tell ChatViewModel camera is active
+            when (pendingCameraType) {
+                "stress" -> {
+                    // User wanted stress detection (front camera)
+                    showStressCameraPreview = true
+                    showCameraPreview = false
+                }
+                "object" -> {
+                    // User wanted object detection (back camera)
+                    showCameraPreview = true
+                    showStressCameraPreview = false
+                    chatViewModel.setVisionActive(true)
+                }
+                else -> {
+                    // Default: don't auto-start any camera
+                }
+            }
+            pendingCameraType = null
         }
     }
 
@@ -227,6 +251,7 @@ fun ChatScreen(
                 IconButton(
                     onClick = {
                         if (!cameraPermissionGranted) {
+                            pendingCameraType = "object"
                             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                         } else if (!showCameraPreview) {
                             // Stop stress detection if running (uses front camera)
@@ -399,6 +424,7 @@ fun ChatScreen(
                                         // Then enable stress detection preview
                                         showStressCameraPreview = true
                                     } else {
+                                        pendingCameraType = "stress"
                                         cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                                     }
                                 }
