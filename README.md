@@ -1,175 +1,145 @@
-# VyloEdge - On-Device AI Assistant
+# 🤖 VyloEdge - On-Device AI Assistant
 
-> **Edge AI Contest by Edge Impulse - Submission**
+> **ARM AI Developer Challenge 2025**
 
-An Android AI assistant that combines **4 Edge Impulse ML models** with an on-device LLM for context-aware, privacy-first assistance. All processing happens locally - no cloud required.
+Privacy-first Android AI assistant with **on-device LLM**, **ARM-optimized ML models**, and **real-time safety features**. All AI runs locally - no internet required.
 
-## Problem Statement
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-Android-green.svg)](https://developer.android.com)
+[![ARM](https://img.shields.io/badge/Optimized-ARM-red.svg)](https://arm.com)
 
-- Existing AI assistants require **constant internet** and send data to cloud servers
-- People with **hearing impairments** miss critical audio cues (doorbells, alarms, baby cries)
-- No single app combines **audio awareness, activity context, and intelligent assistance**
+---
 
-## Solution
+## 🎯 Key Features
 
-VyloEdge addresses these challenges with:
+| Feature                 | ARM Optimization               |
+| ----------------------- | ------------------------------ |
+| 🧠 On-Device LLM        | Qwen 2.5 INT8 Quantized        |
+| 👁️ Object Detection     | MediaPipe + XNNPACK (ARM NEON) |
+| 🎵 Audio Classification | INT8 + CMSIS-NN + Native C++   |
+| 🏃 Activity Recognition | INT8 + CMSIS-NN + Native C++   |
+| 🏠 Scene Classification | INT8 + CMSIS-NN + Native C++   |
+| 👋 Gesture Control      | INT8 + CMSIS-NN + Native C++   |
+| 🎤 Voice Commands       | Vosk Offline                   |
+| 🚨 Fall Detection       | On-device accelerometer        |
+| 💓 Stress Detection     | rPPG + ML Kit                  |
+| 📚 RAG System           | Local vector search            |
 
-1. **4 Edge Impulse models** for audio, activity, environment, and gesture recognition
-2. **On-device LLM** (Qwen 2.5) for intelligent, context-aware responses
-3. **100% offline operation** - complete privacy, no data collection
-4. **Accessibility features** - visual/vibration alerts for detected sounds
+---
 
-## Features
+## 📊 ML Models (INT8 Quantized)
 
-### Edge Impulse Models (4 Custom-Trained)
+| Model        | Accuracy | ARM Optimization |
+| ------------ | -------- | ---------------- |
+| Audio Events | 90.8%    | INT8 + CMSIS-NN  |
+| Activity     | 85.2%    | INT8 + CMSIS-NN  |
+| Scene        | 77.1%    | INT8 + CMSIS-NN  |
+| Gesture      | 94.4%    | INT8 + CMSIS-NN  |
 
-| Model                    | Classes | Test Accuracy | Purpose                    |
-| ------------------------ | ------- | ------------- | -------------------------- |
-| **Audio Events**         | 7       | 90.8%         | Sound detection            |
-| **Activity Recognition** | 6       | 85.21%        | Motion detection           |
-| **Acoustic Scenes**      | 5       | 77.1%         | Environment classification |
-| **Gesture Control**      | 6       | 94.41%        | Hands-free control         |
+_Models trained with Edge Impulse, exported with INT8 quantization_
 
-### Audio Classification (7 Classes)
+---
 
-- **Safety**: alarm, glass_breaking, siren
-- **Accessibility**: doorbell, baby_cry, speech
+## 🛡️ Safety Features
 
-_Note: Model trained on 7 classes, but cough is filtered in app due to high false positive rate._
+- **Fall Detection** - Accelerometer-based with 30-second emergency countdown
+- **Stress Detection** - rPPG heart rate estimation from front camera
+- **Emergency Alerts** - "I'm OK" / "Need Help" buttons
 
-### Core Features
+---
 
-- **On-device LLM** (Qwen 2.5 via MediaPipe) - conversational AI
-- **Object Detection** (MediaPipe EfficientDet) - visual context
-- **Speech Recognition** (Vosk) - offline voice input
-- **Text-to-Speech** - voice responses
-- **RAG System** - document Q&A with vector search
-- **Function Calling** - device control (apps, calls, alarms)
+## ⚡ ARM Optimizations
 
-### Safety & Accessibility
+```
+┌─────────────────────────────────────────────────────────┐
+│                 ARM Optimization Stack                   │
+├─────────────────────────────────────────────────────────┤
+│  Edge Impulse Models    →  INT8 + CMSIS-NN + Native C++ │
+│  MediaPipe Vision       →  XNNPACK (ARM NEON SIMD)      │
+│  On-Device LLM          →  INT8 Quantized               │
+│  Speech Recognition     →  Vosk Native ARM Build        │
+└─────────────────────────────────────────────────────────┘
+```
 
-- **Emergency Detection** - distress sound detection (alarm, siren, glass breaking)
-- **Hearing Accessibility** - visual/vibration alerts for sounds
+---
 
-## Technical Stack
+## 🚀 Quick Start
 
-| Component    | Technology                            |
-| ------------ | ------------------------------------- |
-| Platform     | Android (Min SDK 29)                  |
-| Language     | Kotlin                                |
-| UI           | Jetpack Compose + Material 3          |
-| ML Inference | Edge Impulse C++ SDK, TensorFlow Lite |
-| LLM          | Qwen 2.5 (0.5B/1.5B) via MediaPipe    |
-| Vision       | MediaPipe Object Detection            |
-| Speech       | Vosk (offline STT)                    |
-| Vector DB    | ObjectBox with HNSW                   |
-| Embeddings   | MiniLM-L6-v2 (ONNX)                   |
+```bash
+# Clone
+git clone https://github.com/[username]/VyloEdge.git
+cd VyloEdge
+git checkout arm
 
-## Edge Impulse Projects
+# Build
+./gradlew assembleDebug
 
-| Project                         | Link                                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------------------ |
-| VyloEdge-AudioEvents-Production | [studio.edgeimpulse.com/studio/841401](https://studio.edgeimpulse.com/studio/841401) |
-| VyloEdge-Activities             | [studio.edgeimpulse.com/studio/838716](https://studio.edgeimpulse.com/studio/838716) |
-| VyloEdge-AcousticScenes-v2      | [studio.edgeimpulse.com/studio/840375](https://studio.edgeimpulse.com/studio/840375) |
-| VyloEdge-Gesture-Control        | [studio.edgeimpulse.com/studio/841140](https://studio.edgeimpulse.com/studio/841140) |
+# Install on ARM device
+./gradlew installDebug
+```
 
-## Datasets
+### Requirements
 
-| Dataset                  | Classes                         | License      |
-| ------------------------ | ------------------------------- | ------------ |
-| ESC-50                   | alarm, doorbell, glass_breaking | CC-BY-NC 3.0 |
-| UrbanSound8K             | siren                           | CC-BY-NC 3.0 |
-| LibriSpeech              | speech                          | CC-BY 4.0    |
-| COUGHVID                 | cough                           | CC-BY 4.0    |
-| Donate-a-Cry             | baby_cry                        | Public       |
-| UCI HAR                  | activity recognition            | Public       |
-| TUT Acoustic Scenes 2017 | acoustic scene classification   | CC-BY 4.0    |
+- Android 8.0+ (API 26)
+- ARM device (ARM64-v8a recommended)
+- 4GB+ RAM
 
-## Project Structure
+---
+
+## 🧪 Testing Features
+
+| Feature          | How to Test                          |
+| ---------------- | ------------------------------------ |
+| Audio Detection  | Tap mic → Play doorbell/alarm        |
+| Object Detection | Tap camera → Point at objects        |
+| Fall Detection   | Menu → Enable → Shake phone          |
+| Stress Detection | Menu → Check Stress → Face camera    |
+| Voice Commands   | Enable TTS → Say "what do you see"   |
+| Performance      | Menu → Performance → See ARM metrics |
+
+---
+
+## 📁 Project Structure
 
 ```
 app/src/main/
-├── java/com/vyloedge/app/
-│   ├── audio/          # Audio classification services
-│   ├── sensors/        # IMU for activity recognition
-│   ├── gesture/        # Gesture recognition
-│   ├── ml/             # LLM inference (Qwen)
-│   ├── vision/         # Object detection
-│   ├── speech/         # Vosk STT
-│   ├── tts/            # Text-to-speech
-│   ├── rag/            # Document Q&A
-│   ├── functions/      # Device control
-│   ├── safety/         # Emergency detection
-│   ├── accessibility/  # Hearing/visual aids
-│   └── ui/             # Jetpack Compose UI
-└── cpp/
-    ├── audio-classifier.cpp      # Audio model JNI
-    ├── activity-classifier.cpp   # Activity model JNI
-    ├── acoustic-classifier.cpp   # Scene model JNI
-    ├── gesture-classifier.cpp    # Gesture model JNI
-    └── edge-impulse-sdk/         # EI SDK
+├── cpp/                    # Native C++ (Edge Impulse + ARM NEON)
+│   ├── audio-classifier.cpp
+│   ├── activity-classifier.cpp
+│   ├── acoustic-classifier.cpp
+│   ├── gesture-classifier.cpp
+│   └── edge-impulse-sdk/   # CMSIS-NN optimized
+├── java/.../
+│   ├── audio/              # Edge Impulse audio services
+│   ├── sensors/            # Edge Impulse activity/gesture
+│   ├── vision/             # MediaPipe detection
+│   ├── ml/                 # LLM inference
+│   ├── health/             # Stress detection
+│   └── safety/             # Fall detection
+└── assets/
+    └── efficientdet-lite0.tflite
 ```
 
-## Development Process
+---
 
-### Dataset Preparation
+## 🛠️ Tech Stack
 
-1. **Audio Model**: Combined ESC-50, UrbanSound8K, LibriSpeech, COUGHVID, Donate-a-Cry datasets
-2. **Activity Model**: UCI Human Activity Recognition dataset (6 classes)
-3. **Acoustic Model**: Environmental audio recordings
-4. **Gesture Model**: Based on Edge Impulse example, enhanced with custom data
+- **Languages**: Kotlin, C++
+- **ML Framework**: Edge Impulse SDK, MediaPipe, TensorFlow Lite
+- **Speech**: Vosk (offline)
+- **UI**: Jetpack Compose
+- **Database**: ObjectBox (RAG vectors)
 
-### Model Training (Edge Impulse Studio)
+---
 
-- **Processing**: MFE for audio, Spectral Analysis for IMU
-- **Architecture**: 1D CNN classifiers
-- **Optimization**: INT8 quantization for mobile deployment
+## 📜 License
 
-### Application Development
+Apache 2.0 - See [LICENSE](LICENSE)
 
-- Native C++ integration via JNI for Edge Impulse SDK
-- Kotlin/Jetpack Compose for Android UI
-- MediaPipe for LLM and vision inference
+---
 
-## Build & Run
+## 🔗 Links
 
-```bash
-# Clone repository
-git clone https://github.com/omkardongre/VyloEdge.git
-
-# Build debug APK
-./gradlew assembleDebug
-
-# Install on device
-adb install app/build/outputs/apk/debug/app-debug.apk
-```
-
-**Requirements**: Android Studio, NDK 25+, Min SDK 29
-
-## Demo
-
-[Demo Video - Coming Soon]
-
-## Links
-
-- **GitHub**: https://github.com/omkardongre/VyloEdge
-- **Edge Impulse Projects**:
-  - [Audio Events (841401)](https://studio.edgeimpulse.com/studio/841401)
-  - [Activity Recognition (838716)](https://studio.edgeimpulse.com/studio/838716)
-  - [Acoustic Scenes (840375)](https://studio.edgeimpulse.com/studio/840375)
-  - [Gesture Control (841140)](https://studio.edgeimpulse.com/studio/841140)
-
-## Credits
-
-**Datasets**: ESC-50, UrbanSound8K (CC-BY-NC 3.0), LibriSpeech, COUGHVID (CC-BY 4.0), Donate-a-Cry Corpus, UCI HAR Dataset, TUT Acoustic Scenes 2017
-
-**Libraries**: Edge Impulse, MediaPipe, TensorFlow Lite, Vosk (Alpha Cephei), ObjectBox
-
-**LLM**: Qwen 2.5 (Alibaba) via MediaPipe LiteRT
-
-**Gesture Model**: Based on Edge Impulse gesture recognition example, enhanced with custom data
-
-## License
-
-Created for Edge AI Contest by Edge Impulse (2025). MIT License.
+- [ARM AI Developer Challenge](https://arm-ai-developer-challenge.devpost.com)
+- [Edge Impulse](https://edgeimpulse.com)
+- [MediaPipe](https://mediapipe.dev)
